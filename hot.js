@@ -1,3 +1,12 @@
+/* ================= 页面嵌入保护 ================= */
+/* GitHub Pages 无法配置 frame-ancestors / X-Frame-Options 响应头：被其他站点嵌入时，
+   由样式隐藏全部内容并只保留直达提示，避免点击劫持；同源页面嵌入不受影响 */
+let framed = window.parent !== window;
+if (framed){
+  try { framed = window.parent.location.origin !== window.location.origin; } catch(e){}
+}
+if (framed) document.documentElement.dataset.framed = '';
+
 /* ================= 数据源配置 ================= */
 const CATS = [
   { id:'hot',    name:'综合热搜', en:'TRENDING' },
@@ -243,12 +252,22 @@ function fmtHot(h){
   if (!isNaN(n) && n >= 1e4) return (n/1e4).toFixed(1) + '万';
   return s.length > 24 ? s.slice(0, 24) + '…' : s;
 }
+/* 已确认支持 HTTPS 的来源域名：上游偶尔返回 http:// 链接，按域名升级；其余 http:// 链接保持原样 */
+const HTTPS_HOSTS = new Set(['post.smzdm.com', 'tieba.baidu.com']);
+function upgradeURL(url){
+  if (!/^http:\/\//i.test(url)) return url;
+  try{
+    return HTTPS_HOSTS.has(new URL(url).hostname) ? 'https://' + url.slice(7) : url;
+  }catch(e){
+    return url;
+  }
+}
 function cleanItems(arr){
   if (!Array.isArray(arr)) return [];
   return arr.map(it => {
     if (!it || typeof it !== 'object') return null;
     const title = String(it.title ?? '').replace(/\s+/g,' ').trim();
-    const url = String(it.url ?? '').trim();
+    const url = upgradeURL(String(it.url ?? '').trim());
     if (!title || !/^https?:\/\//i.test(url)) return null;
     return { title, url, hot: it.hot ?? '', score: it.score ?? '' };
   }).filter(Boolean).slice(0, 100);
@@ -580,15 +599,22 @@ function buildCard(src){
   const regionSelect = el.querySelector('.region-select');
   if (regionSelect){
     el.classList.add('has-region');
-    let regionTimer = 0;
     regionSelect.addEventListener('change', () => {
       if (!src.regions.some(r => r.id === regionSelect.value)) return;
       src.region = regionSelect.value;
       el.querySelector('.pmeta h3 a').href = sourceHome(src);
       el.querySelector('.psub').textContent = sourceSub(src);
-      /* 键盘方向键切换 select 会逐键触发 change，去抖后统一刷新，避免连发请求与骨架屏闪烁 */
-      clearTimeout(regionTimer);
-      regionTimer = setTimeout(() => enqueueLoad(src, el, { force:true, clear:true, supersede:true }), REGION_DEBOUNCE_MS);
+      /* 旧地区内容立即下架：新地区有缓存则先展示，否则回到骨架屏 */
+      const cached = readCache(src);
+      if (cached){
+        renderCardData(src, el, cached.items, cached.t);
+        scheduleTicker();
+      }else{
+        clearCardData(src, el);
+      }
+      src._refreshError = false;
+      /* 键盘方向键切换 select 会逐键触发 change：立即抢占旧地区请求，去抖后只刷新最终选择的地区 */
+      enqueueLoad(src, el, { force:true, supersede:true, delay:REGION_DEBOUNCE_MS });
     });
   }
   cardMap.set(src.id, el);
@@ -786,25 +812,29 @@ async function renderIfCurrent(src, seq){
   await renderSlot();
   return src._seq === seq;
 }
-async function loadCard(src, el, { force = false, clear = false } = {}){
+/* 清空卡片数据回到骨架屏（地区切换后新地区暂无缓存时使用） */
+function clearCardData(src, el){
+  el.querySelector('.card-bd').innerHTML = skeleton();
+  el.querySelector('.ptime').textContent = '加载中…';
+  src._items = null;
+  src._hydrated = false;
+  src._count = 0;
+  src._dataTs = 0;
+  src._top = null;
+  src._refreshError = false;
+  scheduleTicker();
+}
+async function loadCard(src, el, { force = false } = {}){
   const body = el.querySelector('.card-bd');
   const ft = el.querySelector('.card-ft');
   const btn = el.querySelector('.card-refresh');
   const seq = (src._seq = (src._seq || 0) + 1);
+  /* 固定本次请求的地区快照：请求地址与缓存键始终对应同一地区，不受之后切换影响 */
+  const requestSrc = src.regions ? { ...src, region: src.region } : src;
   src._abort?.abort();
   const ctrl = new AbortController();
   src._abort = ctrl;
-  if (clear){
-    body.innerHTML = skeleton();
-    el.querySelector('.ptime').textContent = '加载中…';
-    src._items = null;
-    src._hydrated = false;
-    src._count = 0;
-    src._dataTs = 0;
-    src._top = null;
-    scheduleTicker();
-  }
-  let cached = readCache(src);
+  let cached = readCache(requestSrc);
   if (cached){
     try{
       if (!(await renderIfCurrent(src, seq))) return { ok:false, superseded:true };
@@ -812,6 +842,7 @@ async function loadCard(src, el, { force = false, clear = false } = {}){
       scheduleTicker();
       if (!force && Date.now() - cached.t < REFRESH_MS){
         btn.classList.remove('spin');
+        src._refreshError = false;
         if (qInput.value.trim()) scheduleSearch();
         return { ok:true, shown:true, cached:true };
       }
@@ -825,12 +856,13 @@ async function loadCard(src, el, { force = false, clear = false } = {}){
   btn.setAttribute('aria-busy', 'true');
   if (!cached && !src._items) ft.hidden = !src.regions;
   try{
-    const items = cleanItems(await loadSource(src, ctrl.signal));
+    const items = cleanItems(await loadSource(requestSrc, ctrl.signal));
     if (seq !== src._seq) return { ok:false, superseded:true };
     if (!items.length) throw new Error('空数据');
-    writeCache(src, items);
+    writeCache(requestSrc, items);
     if (!(await renderIfCurrent(src, seq))) return { ok:false, superseded:true };
     renderCardData(src, el, items, Date.now());
+    src._refreshError = false;
     scheduleTicker();
     if (qInput.value.trim()) scheduleSearch();
     return { ok:true, shown:true, count:items.length };
@@ -840,6 +872,7 @@ async function loadCard(src, el, { force = false, clear = false } = {}){
     console.warn('[hotboard] 加载失败', src.id, reason);
     const fallback = cached || previous;
     if (fallback){
+      src._refreshError = true;
       if (!(await renderIfCurrent(src, seq))) return { ok:false, superseded:true };
       renderCardData(src, el, fallback.items, fallback.t);
       const ptime = el.querySelector('.ptime');
@@ -850,6 +883,7 @@ async function loadCard(src, el, { force = false, clear = false } = {}){
       return { ok:false, shown:true, stale:true, reason };
     }
     if (!(await renderIfCurrent(src, seq))) return { ok:false, superseded:true };
+    src._refreshError = true;
     body.innerHTML = `<div class="card-err"><p>${esc(friendlyError(reason))}<span class="err-detail">${esc(reason)}</span></p><button class="retry">重新加载</button></div>`;
     el.querySelector('.ptime').textContent = '加载失败';
     el.querySelector('.ptime').title = reason;
@@ -889,16 +923,28 @@ function enqueueLoad(src, el, opts = {}){
   src._state = 'queued';
   let resolve;
   const promise = new Promise(r => { resolve = r; });
-  const job = { src, el, opts, resolve, promise };
+  /* readyAt：延迟任务的最早出队时间（地区切换去抖），0 表示立即就绪 */
+  const job = { src, el, opts, resolve, promise, readyAt: opts.delay > 0 ? performance.now() + opts.delay : 0 };
   src._job = job;
   src._promise = promise;
   loadQueue.push(job);
   drainLoadQueue();
   return promise;
 }
+let drainTimer = 0, drainAt = 0;
+function scheduleDrain(at){
+  if (drainTimer && drainAt <= at) return;
+  clearTimeout(drainTimer);
+  drainAt = at;
+  drainTimer = setTimeout(() => { drainTimer = 0; drainLoadQueue(); }, Math.max(0, at - performance.now()));
+}
 async function drainLoadQueue(){
   while (activeLoads < LOAD_CONCURRENCY && loadQueue.length){
-    const job = loadQueue.shift();
+    /* 延迟任务到期前不出队；队列中只剩延迟任务时，等到最早到期再继续 */
+    const now = performance.now();
+    const next = loadQueue.findIndex(job => job.readyAt <= now);
+    if (next < 0){ scheduleDrain(Math.min(...loadQueue.map(job => job.readyAt))); return; }
+    const job = loadQueue.splice(next, 1)[0];
     activeLoads++;
     if (job.src._job === job) job.src._state = 'loading';
     let result;
@@ -928,10 +974,12 @@ function loadAllCards(){
   });
 }
 let sourceAlertDismissedAt = 0;
+/* 本次刷新失败的榜单：无数据可展示（error），或仍在展示刷新失败时留下的缓存 / 上次数据（含重试期间） */
+const isStale = src => src._state === 'error' || src._refreshError === true;
 function updateSourceAlert(){
   const alert = $('#src-alert');
   if (!alert) return;
-  const failed = SOURCES.filter(s => s._state === 'error').length;
+  const failed = SOURCES.filter(isStale).length;
   if (failed === 0) sourceAlertDismissedAt = 0;
   const searching = !!qInput.value.trim();
   const show = failed >= FAIL_ALERT_MIN || (searching && failed > 0);
@@ -946,12 +994,12 @@ function updateSourceAlert(){
     : `${failed} 个榜单数据源暂时不可用，部分卡片显示缓存或错误状态`;
 }
 $('#src-alert-close')?.addEventListener('click', () => {
-  sourceAlertDismissedAt = SOURCES.filter(s => s._state === 'error').length;
+  sourceAlertDismissedAt = SOURCES.filter(isStale).length;
   const alert = $('#src-alert');
   if (alert) alert.hidden = true;
 });
 $('#src-retry')?.addEventListener('click', () => {
-  SOURCES.filter(s => s._state === 'error').forEach(src => enqueueLoad(src, cardMap.get(src.id), { force:true }));
+  SOURCES.filter(isStale).forEach(src => enqueueLoad(src, cardMap.get(src.id), { force:true }));
 });
 
 /* 组装板块：分类标题 + 卡片 */
@@ -1181,7 +1229,7 @@ function applySearch(){
     if (label) label.classList.toggle('search-hide', searching && !hasMatch);
   });
   const pending = SOURCES.some(s => s._state === 'queued' || s._state === 'loading');
-  const failures = SOURCES.filter(s => s._state === 'error').length;
+  const failures = SOURCES.filter(isStale).length;
   sstat.hidden = !searching;
   if (searching){
     const activeCat = tabsBox.querySelector('.tab.on')?.dataset.cat || 'all';
@@ -1262,7 +1310,11 @@ function buildTicker(){
       setTimeout(() => bar.classList.remove('tk-enter'), 700);
     }
   }
-  track.innerHTML = `<div class="tk-group">${html}</div><div class="tk-group" aria-hidden="true">${html}</div>`;
+  track.innerHTML = `<div class="tk-group">${html}</div><div class="tk-group" aria-hidden="true" inert>${html}</div>`;
+  /* 第二组仅用于跑马灯无缝衔接：inert 使其不可聚焦；不支持 inert 的旧浏览器移除副本链接的可聚焦性 */
+  if (!('inert' in HTMLElement.prototype)){
+    track.lastElementChild.querySelectorAll('a').forEach(a => a.setAttribute('tabindex', '-1'));
+  }
   track.querySelectorAll('.tk i img').forEach(img => watchIconFallback(img, img.parentElement));
 }
 const tkView = document.querySelector('.tk-view');
@@ -1288,6 +1340,7 @@ if (tkView){
 /* ================= 加载与自动刷新 ================= */
 let nextAt = Date.now() + REFRESH_MS;
 let refreshing = false;
+let refreshAfterOnline = false; /* 联网恢复时已有刷新在进行：结束后对仍失败的榜单补刷 */
 let silentSkips = 0;
 async function refreshAll(silent, force = true, onlyLoaded = false){
   if (refreshing) return;
@@ -1331,6 +1384,10 @@ async function refreshAll(silent, force = true, onlyLoaded = false){
     btn.classList.remove('spin');
     btn.removeAttribute('aria-busy');
     refreshing = false;
+    if (refreshAfterOnline){
+      refreshAfterOnline = false;
+      if (SOURCES.some(isStale)) refreshAll(true, true, true);
+    }
   }
 }
 $('#btn-refresh').addEventListener('click', () => refreshAll());
@@ -1353,8 +1410,11 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('offline', () => toast('网络已断开，数据可能不是最新'));
 window.addEventListener('online', () => {
   toast('网络已恢复');
-  /* 恢复联网立即补刷：已过刷新点，或存在断网导致的失败榜单 */
-  if (Date.now() > nextAt || SOURCES.some(s => s._state === 'error')) refreshAll(true, true, true);
+  /* 恢复联网立即补刷：已过刷新点，或存在失败 / 仍在展示缓存与上次数据的榜单 */
+  if (Date.now() > nextAt || SOURCES.some(isStale)){
+    if (refreshing) refreshAfterOnline = true;
+    else refreshAll(true, true, true);
+  }
 });
 /* 后台标签页暂停顶栏火线动画 */
 const heatline = document.querySelector('.heatline');
@@ -1371,8 +1431,12 @@ function floatCheck(){
   const run = () => {
     const y = window.scrollY || document.documentElement.scrollTop;
     const max = document.documentElement.scrollHeight - window.innerHeight;
-    fTop.classList.toggle('show', y > 420);
-    fBot.classList.toggle('show', max > 600 && y < max - 420);
+    const showTop = y > 420, showBot = max > 600 && y < max - 420;
+    fTop.classList.toggle('show', showTop);
+    fBot.classList.toggle('show', showBot);
+    /* 隐藏时移出 Tab 顺序，避免键盘焦点停在不可见的按钮上 */
+    fTop.tabIndex = showTop ? 0 : -1;
+    fBot.tabIndex = showBot ? 0 : -1;
     fTick = false;
   };
   requestAnimationFrame(run);

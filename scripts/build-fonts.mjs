@@ -17,8 +17,6 @@ async function download(url, label){
 }
 
 const { text } = collectFontText(root);
-mkdirSync(fontsDir, { recursive: true });
-writeFileSync(join(fontsDir, 'zcool-ui.txt'), text + '\n', 'utf8');
 
 const cssUrl = 'https://fonts.googleapis.com/css2?family=ZCOOL+QingKe+HuangYou&text=' + encodeURIComponent(text) + '&display=swap';
 const css = (await download(cssUrl, 'ZCOOL CSS')).toString('utf8');
@@ -34,14 +32,18 @@ if (ranges){
   if (missing.length) throw new Error('字体子集缺少字符：' + missing.join(''));
 }
 const zcool = await download(fontUrl, 'ZCOOL woff2');
-writeFileSync(join(fontsDir, 'zcool-ui.woff2'), zcool);
+const files = [['zcool-ui.txt', text + '\n'], ['zcool-ui.woff2', zcool]];
 
 for (const weight of [400, 700]){
   const url = `https://cdn.jsdelivr.net/npm/@fontsource/jetbrains-mono@${FONTSOURCE}/files/jetbrains-mono-latin-${weight}-normal.woff2`;
   const buf = await download(url, `JetBrains Mono ${weight}`);
-  writeFileSync(join(fontsDir, `jetbrains-mono-${weight}.woff2`), buf);
+  files.push([`jetbrains-mono-${weight}.woff2`, buf]);
   console.log(`JetBrains Mono ${weight}: ${buf.length} bytes`);
 }
+
+/* 全部下载并校验通过后再统一落盘：任一步失败时保留原有完整字体，不留下部分更新 */
+mkdirSync(fontsDir, { recursive: true });
+for (const [name, data] of files) writeFileSync(join(fontsDir, name), data);
 
 console.log(`ZCOOL 子集: ${[...text].length} 字符，${zcool.length} 字节`);
 console.log(`字体文本: ${join(fontsDir, 'zcool-ui.txt')}`);

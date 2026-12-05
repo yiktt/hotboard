@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectFontText } from './font-text.mjs';
+import { fontGlyph } from './font-coverage.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(join(root, 'index.html'), 'utf8');
@@ -49,6 +50,21 @@ const faceUrls = [...css.matchAll(/url\('(fonts\/[^']+)'\)/g)].map(m => m[1]);
 check('@font-face 指向存在的字体', faceUrls.length === 3 && faceUrls.every(file => existsSync(join(root, file))), faceUrls.join(','));
 const fontPreloads = [...html.matchAll(/<link\s+rel="preload"\s+as="font"[^>]*href="([^"]+)"/g)].map(m => m[1]);
 check('字体预载文件存在', fontPreloads.length > 0 && fontPreloads.every(file => existsSync(join(root, file))), fontPreloads.join(','));
+/* 字体文件实际收录的字形：防止字符清单已更新而字体仍是旧文件，或下载到不完整的字体 */
+const FONT_FALLBACK = new Set(['·']); /* ZCOOL 字体本身不含该字形，由系统字体回退 */
+try {
+  const display = fontGlyph(join(root, 'fonts/zcool-ui.woff2'));
+  const missing = [...fontText].filter(ch => !display(ch.codePointAt(0)) && !FONT_FALLBACK.has(ch));
+  check('展示字体覆盖展示文案字符', missing.length === 0, `zcool-ui.woff2 缺少字符：${missing.join('')}（运行 node scripts/build-fonts.mjs）`);
+  const ascii = Array.from({ length: 95 }, (_, i) => 32 + i);
+  const missingMono = [400, 700].flatMap(weight => {
+    const mono = fontGlyph(join(root, `fonts/jetbrains-mono-${weight}.woff2`));
+    return ascii.filter(cp => !mono(cp)).map(cp => `${weight}:U+${cp.toString(16).toUpperCase()}`);
+  });
+  check('等宽字体覆盖 ASCII 字符', missingMono.length === 0, `缺少：${missingMono.join(' ')}`);
+} catch (error) {
+  check('字体文件字形可解析', false, `无法解析字体文件：${error.message}`);
+}
 const show = Number(js.match(/const SHOW = (\d+)/)?.[1]);
 check('SHOW 与折叠 CSS 一致', show > 0 && new RegExp('nth-child\\(n\\+' + (show + 1) + '\\)').test(css));
 
@@ -99,13 +115,23 @@ const badSvg = readdirSync(join(root, 'icons'))
   .filter(file => /<script[\s>]|onload\s*=|onerror\s*=|foreignObject/i.test(readFileSync(join(root, 'icons', file), 'utf8')));
 check('SVG 图标不含脚本', badSvg.length === 0, badSvg.join(','));
 check('静态资源带版本参数', /href="hot\.css\?v=[^"]+"/.test(html) && /src="hot\.js\?v=[^"]+"/.test(html));
+check('跑马灯副本不可聚焦', /aria-hidden="true" inert>/.test(js));
+check('隐藏的悬浮按钮不在 Tab 顺序', ['f-top', 'f-bottom'].every(id => new RegExp(`id="${id}"[^>]*tabindex="-1"`).test(html)) && /fTop\.tabIndex = showTop \? 0 : -1/.test(js) && /fBot\.tabIndex = showBot \? 0 : -1/.test(js));
+check('被其他站点嵌入时隐藏页面内容', /html\[data-framed\] body > \*:not\(\.frame-note\)\{display:none !important\}/.test(css) && /class="frame-note"/.test(html) && /dataset\.framed = ''/.test(js));
 
-try {
-  execFileSync(process.execPath, ['--check', join(root, 'hot.js')], { stdio: 'pipe' });
-  check('hot.js 语法通过', true);
-} catch (error) {
-  check('hot.js 语法通过', false, String(error.stdout || error.message).trim());
-}
+/* 语法检查：页面脚本 + 全部维护脚本与测试 */
+const scriptFiles = ['scripts', 'tests'].flatMap(dir => existsSync(join(root, dir)) ? readdirSync(join(root, dir)).filter(file => file.endsWith('.mjs')).map(file => `${dir}/${file}`) : []);
+const syntaxErrors = ['hot.js', ...scriptFiles].filter(file => {
+  try{
+    execFileSync(process.execPath, ['--check', join(root, file)], { stdio: 'pipe' });
+    return false;
+  }catch(error){
+    process.stderr.write(`${file}: ${String(error.stderr || error.message).trim().split('\n')[0]}\n`);
+    return true;
+  }
+});
+check('hot.js 语法通过', !syntaxErrors.includes('hot.js'));
+check('维护脚本与测试语法通过', syntaxErrors.filter(file => file !== 'hot.js').length === 0, syntaxErrors.filter(file => file !== 'hot.js').join(','));
 
 for (const line of ok) console.log(`PASS ${line}`);
 for (const line of failures) console.error(`FAIL ${line}`);

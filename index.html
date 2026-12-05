@@ -27,7 +27,7 @@
 <link rel="preconnect" href="https://cors.redoc.ly" crossorigin>
 <link rel="preconnect" href="https://api.codelife.cc" crossorigin>
 <!-- 静态资源版本：更新 hot.css / hot.js 后同步修改 v= 参数 -->
-<link rel="stylesheet" href="hot.css?v=20261112-2">
+<link rel="stylesheet" href="hot.css?v=20261205-1">
 <!-- 字体为自托管子集；新增展示文案后运行 node scripts/build-fonts.mjs 重新生成 -->
 <link rel="preload" as="font" type="font/woff2" href="fonts/zcool-ui.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="fonts/jetbrains-mono-400.woff2" crossorigin>
@@ -35,6 +35,8 @@
 </head>
 <body>
 <a class="skip" href="#board">跳到榜单内容</a>
+<!-- 被其他站点嵌入时（hot.js 检测）取代全部内容显示 -->
+<p class="frame-note">为防止被恶意网页嵌套利用，本页面不允许在其他网站中显示，请<a href="https://yiktt.github.io/hotboard/" target="_blank" rel="noopener noreferrer">直接打开今日热榜</a>。</p>
 <div class="heatline" aria-hidden="true"></div>
 
 <header class="topbar">
@@ -98,10 +100,10 @@
 </main>
 
 <div class="floats">
-  <button class="fbtn" id="f-top" aria-label="回到顶部" title="回到顶部">
+  <button class="fbtn" id="f-top" tabindex="-1" aria-label="回到顶部" title="回到顶部">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>
   </button>
-  <button class="fbtn" id="f-bottom" aria-label="到页面底部" title="到底部">
+  <button class="fbtn" id="f-bottom" tabindex="-1" aria-label="到页面底部" title="到底部">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14m7-7-7 7-7-7"/></svg>
   </button>
 </div>
@@ -164,6 +166,6 @@
 <div id="toasts" aria-live="polite"></div>
 <noscript><div class="ns">热榜需要 JavaScript 才能加载数据，请在浏览器中启用 JavaScript 后刷新页面。</div></noscript>
 
-<script src="hot.js?v=20261112-2"></script>
+<script src="hot.js?v=20261205-1"></script>
 </body>
 </html>

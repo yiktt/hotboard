@@ -4,30 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>今日热榜 · 全网热点实时聚合</title>
-<meta name="description" content="聚合微博、知乎、百度、B站、X、Hacker News、BBC、纽约时报、澎湃新闻等 46 个平台的实时热榜与新闻头条，每 5 分钟自动刷新。">
+<meta name="description" content="聚合微博、知乎、百度、B站、X、Hacker News、BBC、纽约时报、澎湃新闻等 46 个平台的热榜与新闻头条。页面每 5 分钟尝试刷新已加载或失败的榜单，数据源更新频率由来源平台决定。">
 <link rel="canonical" href="https://yiktt.github.io/hotboard/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="今日热榜">
 <meta property="og:title" content="今日热榜 · 全网热点实时聚合">
-<meta property="og:description" content="聚合微博、知乎、百度、B站、X、Hacker News、BBC、纽约时报、澎湃新闻等 46 个平台的实时热榜与新闻头条，每 5 分钟自动刷新。">
+<meta property="og:description" content="聚合微博、知乎、百度、B站、X、Hacker News、BBC、纽约时报、澎湃新闻等 46 个平台的热榜与新闻头条。页面每 5 分钟尝试刷新已加载或失败的榜单，数据源更新频率由来源平台决定。">
 <meta property="og:url" content="https://yiktt.github.io/hotboard/">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="今日热榜 · 全网热点实时聚合">
-<meta name="twitter:description" content="聚合微博、知乎、百度、B站、X、Hacker News、BBC、纽约时报、澎湃新闻等 46 个平台的实时热榜与新闻头条，每 5 分钟自动刷新。">
+<meta name="twitter:description" content="聚合微博、知乎、百度、B站、X、Hacker News、BBC、纽约时报、澎湃新闻等 46 个平台的热榜与新闻头条。页面每 5 分钟尝试刷新已加载或失败的榜单，数据源更新频率由来源平台决定。">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2ec">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#131519">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-LBFYuMnAkBFSJf3Q/GZRao+b3M6IoYynnUeSB7OsTqY='; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.codelife.cc https://cors.redoc.ly https://hn.algolia.com https://dev.to; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-yG2m1KeS7uQ1nJtOu/eZ+C8q+wVyQG1CFPH+QF0j4mk='; style-src 'self'; style-src-attr 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.codelife.cc https://cors.redoc.ly https://hn.algolia.com https://dev.to; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23e8442e' d='M13.5.67s.74 2.65.74 4.8c0 2.06-1.35 3.73-3.41 3.73-2.07 0-3.63-1.67-3.63-3.73l.03-.36C5.21 7.51 4 10.62 4 14c0 4.42 3.58 8 8 8s8-3.58 8-8C20 8.61 17.41 3.8 13.5.67zM11.71 19c-1.78 0-3.22-1.4-3.22-3.14 0-1.62 1.05-2.76 2.81-3.12 1.77-.36 3.6-1.21 4.62-2.58.39 1.29.59 2.65.59 4.04 0 2.65-2.15 4.8-4.8 4.8z'/%3E%3C/svg%3E">
 <!-- 修改下方内联主题脚本时，需同步更新 head 中 CSP 的 sha256 哈希 -->
 <script>
 /* 主题预渲染：避免闪烁（必须内联，先于样式执行） */
-(function(){try{var t=localStorage.getItem('hotboard-theme');if(!t){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.dataset.theme=t;}catch(e){document.documentElement.dataset.theme='light';}})();
+(function(){var prefersDark=false;try{prefersDark=window.matchMedia('(prefers-color-scheme: dark)').matches;}catch(e){}var saved=null;try{var t=localStorage.getItem('hotboard-theme');if(t==='dark'||t==='light')saved=t;}catch(e){}document.documentElement.dataset.theme=saved||(prefersDark?'dark':'light');})();
 </script>
 <link rel="preconnect" href="https://cors.redoc.ly" crossorigin>
 <link rel="preconnect" href="https://api.codelife.cc" crossorigin>
-<!-- 静态资源版本：更新 hot.css / hot.js 后同步修改 v= 参数 -->
-<link rel="stylesheet" href="hot.css?v=20261205-1">
+<!-- 静态资源版本：更新 hot.css / hot-data.js / hot.js 后同步修改 v= 参数 -->
+<link rel="stylesheet" href="hot.css?v=20261207-1">
 <!-- 字体为自托管子集；新增展示文案后运行 node scripts/build-fonts.mjs 重新生成 -->
 <link rel="preload" as="font" type="font/woff2" href="fonts/zcool-ui.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="fonts/jetbrains-mono-400.woff2" crossorigin>
@@ -65,7 +65,7 @@
   </div>
 </header>
 
-<div class="ticker" aria-label="实时热点滚动条">
+<div class="ticker" role="region" aria-label="实时热点滚动条">
   <div class="tk-label"><span class="dot" aria-hidden="true"></span><span>实时热点</span></div>
   <div class="tk-view">
     <div class="tk-track" id="tk-track"><span class="tk-empty">正在汇聚全网热点…</span></div>
@@ -151,7 +151,8 @@
     <div class="dinfo-bd" tabindex="0">
       <p>本站为非商业性的个人学习与技术交流项目。榜单数据来自各平台公开接口或公开页面，仅作实时聚合与展示，不设榜单数据库，也不将原始内容用于商业用途。</p>
       <p><strong>数据来源：</strong>数据来自 <a href="https://api.codelife.cc" target="_blank" rel="noopener noreferrer">Codelife 开放接口</a> · 豆瓣、<a href="https://getdaytrends.com" target="_blank" rel="noopener noreferrer">X 趋势</a>、App Store、媒体 RSS 与新浪/网易/澎湃热榜经 <a href="https://cors.redoc.ly" target="_blank" rel="noopener noreferrer">Redocly 代理</a>读取 · 海外榜单取自 <a href="https://hn.algolia.com" target="_blank" rel="noopener noreferrer">HN Algolia</a> 与 <a href="https://dev.to" target="_blank" rel="noopener noreferrer">dev.to</a> 官方 API。</p>
-      <p><strong>使用提示：</strong>每 5 分钟自动刷新 · 点击分类标题收起/展开 · X 趋势与 App Store 可切换国家/地区 · 点击榜单名称访问官方热榜 · 按 <kbd>/</kbd> 快速搜索。</p>
+      <p><strong>隐私提示：</strong>浏览器会直接连接上述第三方接口或公共代理，对方可见你的 IP 地址、请求时间及常规请求信息；切换地区时，请求地址还会包含所选地区。搜索关键词仅在本页面内匹配，不发送给这些数据服务。第三方服务如何处理请求信息，请以其各自政策为准。</p>
+      <p><strong>使用提示：</strong>每 5 分钟尝试刷新已加载或失败的榜单 · 点击分类标题收起/展开 · X 趋势与 App Store 可切换国家/地区 · 点击榜单名称访问官方热榜 · 按 <kbd>/</kbd> 快速搜索。</p>
       <p>榜单排序、热度值及内容均由来源平台提供，可能因接口调整、网络波动或平台自身原因出现延迟、缺漏或错误，请以各平台官方发布为准。本站不对数据的完整性、准确性和及时性作出保证，榜单内容也不代表本站观点。</p>
       <p>页面中出现的平台名称、商标、标识及相关内容的版权均归各自权利人所有，本站与各平台无隶属或合作关系。如果权利人认为本站展示方式侵犯其合法权益，请通过<a href="https://github.com/yiktt/hotboard/issues" target="_blank" rel="noopener noreferrer">项目仓库 Issue</a> 联系维护者，核实后将及时删除相关内容或停止展示。</p>
       <p>在法律允许的范围内，本站不对因使用或依赖本页面信息而产生的任何直接或间接损失承担责任。页面中的外部链接指向第三方网站，其内容、服务与安全性由该网站负责。</p>
@@ -163,9 +164,11 @@
   </div>
 </dialog>
 
+<div id="load-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 <div id="toasts" aria-live="polite"></div>
 <noscript><div class="ns">热榜需要 JavaScript 才能加载数据，请在浏览器中启用 JavaScript 后刷新页面。</div></noscript>
 
-<script src="hot.js?v=20261205-1"></script>
+<script src="hot-data.js?v=20261206-1"></script>
+<script src="hot.js?v=20261206-1"></script>
 </body>
 </html>

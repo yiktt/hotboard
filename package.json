@@ -1,0 +1,9 @@
+{
+  "scripts": {
+    "test:font": "node --test tests/font-build.test.mjs",
+    "test:browser": "node tests/browser-smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

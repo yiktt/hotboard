@@ -14,9 +14,21 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Verify runner-provided Node.js
+        run: node --version
+      - name: Install browser-test dependencies
+        run: npm ci
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
       - name: Check sources, icons, CSP hash, and syntax
         run: node scripts/check.mjs
+      - name: Run state tests
+        run: node --test tests/hotboard.test.mjs
+      - name: Run font parser tests
+        run: npm run test:font
+      - name: Run browser smoke tests
+        run: npm run test:browser

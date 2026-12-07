@@ -7,87 +7,140 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-/* 末尾追加一行导出内部句柄，仅供测试观察状态；发布文件本身不变 */
-const source = readFileSync(join(root, 'hot.js'), 'utf8') + '\n;return { SOURCES, cardMap, enqueueLoad, isStale, refreshAll };';
+/* 按页面顺序装载两个经典脚本，末尾导出句柄只用于状态测试。 */
+const source = ['hot-data.js', 'hot.js'].map(file => readFileSync(join(root, file), 'utf8')).join('\n')
+  + '\n;return { SOURCES, X_REGIONS, APP_REGIONS, cardMap, enqueueLoad, isStale, refreshAll, applySearch, setActiveTab, setGridFolded, buildTicker, renderCardData, searchSources, updateSourceAlert, loadNearViewport, floatCheck, flushOnlineRefresh, flushLoadAnnouncements, get refreshAfterOnline(){ return refreshAfterOnline; } };';
+const fixture = readFileSync(join(root, 'index.html'), 'utf8').split('<body>')[1].split('</body>')[0];
+const decode = text => text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
-/* 最小元素桩：不解析 HTML，仅按选择器的首个类名 / 标签名在自己的 innerHTML（为空则取上级）中查找 */
-function element(tag = 'div', parent = null){
-  const classes = new Set(), found = new Map(), listeners = {};
+/* 仅实现页面使用的元素树、后代选择器和事件；布局仍交给浏览器验证。 */
+function element(tag = 'div', ownerDocument = null){
+  const classes = new Set(), listeners = {}, attrs = new Map(), children = [];
   let html = '', text = '';
-  const content = () => html || (parent ? parent._content() : '');
-  return {
-    _content: content,
-    tagName: tag.toUpperCase(), dataset: {}, style: { setProperty(){}, removeProperty(){} },
-    hidden: false, value: '', tabIndex: 0, href: '',
+  const el = {
+    tagName: tag.toUpperCase(), ownerDocument, parentElement: null,
+    dataset: {}, style: { setProperty(k, v){ this[k] = v; }, removeProperty(k){ delete this[k]; } },
+    hidden: false, value: '', tabIndex: 0, href: '', open: false, id: '',
+    get previousElementSibling(){ const siblings = this.parentElement?.children || []; return siblings[siblings.indexOf(this) - 1] || null; },
+    get children(){ return children; },
+    get firstElementChild(){ return children[0] || null; },
+    get lastElementChild(){ return children.at(-1) || null; },
     get className(){ return [...classes].join(' '); },
     set className(value){ classes.clear(); String(value).split(/\s+/).filter(Boolean).forEach(name => classes.add(name)); },
     get innerHTML(){ return html; },
-    set innerHTML(value){ html = String(value); found.clear(); },
-    get textContent(){ return text; },
-    set textContent(value){ text = String(value); },
-    get lastElementChild(){ return this.querySelector('*'); },
+    set innerHTML(value){
+      if (this.contains(ownerDocument?.activeElement)) ownerDocument.activeElement = null;
+      children.forEach(child => { child.parentElement = null; });
+      children.splice(0); text = ''; html = String(value); parseFragment(html, this);
+    },
+    get textContent(){ return text + children.map(child => child.textContent).join(''); },
+    set textContent(value){ text = String(value); html = ''; children.splice(0); },
+    _appendText(value){ text += decode(value); },
     classList: {
       add: (...names) => names.forEach(name => classes.add(name)),
       remove: (...names) => names.forEach(name => classes.delete(name)),
       contains: name => classes.has(name),
-      toggle(name, force){ const on = force === undefined ? !classes.has(name) : force; on ? classes.add(name) : classes.delete(name); return on; },
+      toggle(name, force){ const on = force === undefined ? !classes.has(name) : !!force; on ? classes.add(name) : classes.delete(name); return on; },
     },
-    querySelector(selector){
-      const lead = selector.split(/\s+/)[0];
-      const source = content();
-      const hit = !source || lead === '*' || (lead.startsWith('.') ? source.includes(lead.slice(1)) : source.includes('<' + lead));
-      if (!hit) return null;
-      if (!found.has(selector)) found.set(selector, element(lead, this));
-      return found.get(selector);
+    querySelector(selector){ return this.querySelectorAll(selector)[0] || null; },
+    querySelectorAll(selector){
+      const found = [];
+      const visit = node => node.children.forEach(child => { if (matchesSelector(child, selector)) found.push(child); visit(child); });
+      visit(this); return found;
     },
-    querySelectorAll: () => [], children: [],
     addEventListener(type, handler){ (listeners[type] ??= []).push(handler); },
-    dispatch(type){ (listeners[type] ?? []).forEach(handler => handler({ preventDefault(){} })); },
-    setAttribute(){}, removeAttribute(){}, getAttribute: () => null,
-    appendChild(){}, prepend(){}, remove(){}, focus(){}, closest: () => null, contains: () => false,
-    getClientRects: () => [], getBoundingClientRect: () => ({ top: 0, bottom: 0 }),
+    dispatch(type, event = {}){ (listeners[type] ?? []).forEach(handler => handler.call(this, { preventDefault(){}, target:this, ...event })); },
+    setAttribute(name, value){
+      value = String(value); attrs.set(name, value);
+      if (name === 'class') this.className = value;
+      if (name === 'id' || name === 'href' || name === 'value') this[name] = value;
+      if (name === 'hidden') this.hidden = true;
+      if (name.startsWith('data-')) this.dataset[name.slice(5)] = value;
+    },
+    removeAttribute(name){ attrs.delete(name); },
+    getAttribute(name){ return attrs.get(name) ?? null; },
+    appendChild(child){ child.remove(); children.push(child); child.parentElement = this; return child; },
+    prepend(child){ child.remove(); children.unshift(child); child.parentElement = this; },
+    remove(){ const siblings = this.parentElement?.children; if (siblings) siblings.splice(siblings.indexOf(this), 1); this.parentElement = null; },
+    insertAdjacentHTML(position, fragment){ assert.equal(position, 'beforeend'); parseFragment(fragment, this); },
+    focus(){ ownerDocument.activeElement = this; },
+    blur(){ if (ownerDocument.activeElement === this) ownerDocument.activeElement = null; },
+    closest(selector){ for (let node = this; node; node = node.parentElement) if (matchesSelector(node, selector)) return node; return null; },
+    contains(other){ for (let node = other; node; node = node.parentElement) if (node === this) return true; return false; },
+    scrollIntoView(){}, showModal(){ this.open = true; }, close(){ this.open = false; this.dispatch('close'); },
+    getClientRects: () => [], getBoundingClientRect: () => ({ top:0, bottom:0, left:0, right:0 }),
   };
+  return el;
 }
-
+function parseFragment(html, root){
+  const stack = [root];
+  for (const token of String(html).match(/<!--[\s\S]*?-->|<[^>]+>|[^<]+/g) || []){
+    if (token.startsWith('<!--') || token.startsWith('<!')) continue;
+    if (token.startsWith('</')){
+      const name = token.slice(2).match(/[\w-]+/)?.[0]?.toUpperCase();
+      const at = stack.findLastIndex(node => node.tagName === name);
+      if (at > 0) stack.length = at;
+    }else if (token.startsWith('<')){
+      const name = token.slice(1).match(/[\w-]+/)?.[0];
+      if (!name) continue;
+      const node = element(name, root.ownerDocument);
+      for (const m of token.slice(1 + name.length, -1).matchAll(/([\w-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) node.setAttribute(m[1], decode(m[2] ?? m[3] ?? m[4] ?? ''));
+      stack.at(-1).appendChild(node);
+      if (!/^(br|img|input|meta|link|hr)$/.test(name) && !token.endsWith('/>')) stack.push(node);
+    }else stack.at(-1)._appendText(token);
+  }
+}
+function matchesSimple(el, token){
+  if (token === '*') return true;
+  const attr = /\[([\w-]+)(?:=["']?([^\]"']+)["']?)?\]/g;
+  for (const m of token.matchAll(attr)) if (el.getAttribute(m[1]) === null || (m[2] !== undefined && el.getAttribute(m[1]) !== m[2])) return false;
+  token = token.replace(attr, '');
+  const tag = token.match(/^[a-z][\w-]*/i)?.[0];
+  if (tag && el.tagName !== tag.toUpperCase()) return false;
+  for (const m of token.matchAll(/\.([\w-]+)/g)) if (!el.classList.contains(m[1])) return false;
+  for (const m of token.matchAll(/#([\w-]+)/g)) if (el.id !== m[1]) return false;
+  return true;
+}
+function matchesSelector(el, selector){
+  return selector.split(',').some(part => {
+    const bits = part.trim().split(/\s+/);
+    if (!matchesSimple(el, bits.pop())) return false;
+    let node = el;
+    while (bits.length){
+      const token = bits.pop(); node = node.parentElement;
+      while (node && !matchesSimple(node, token)) node = node.parentElement;
+      if (!node) return false;
+    }
+    return true;
+  });
+}
 function createDocument(){
-  const found = new Map(), listeners = {};
-  return {
-    hidden: false, readyState: 'complete', activeElement: null,
-    documentElement: element('html'), body: element('body'),
-    querySelector(selector){
-      if (!found.has(selector)) found.set(selector, element(selector));
-      return found.get(selector);
-    },
-    querySelectorAll: () => [],
-    createElement: tag => element(tag),
+  const listeners = {};
+  const doc = {
+    hidden:false, readyState:'complete', activeElement:null,
+    createElement: tag => element(tag, doc),
+    querySelector(selector){ return this.documentElement.querySelector(selector); },
+    querySelectorAll(selector){ return this.documentElement.querySelectorAll(selector); },
     addEventListener(type, handler){ (listeners[type] ??= []).push(handler); },
-    dispatch(type){ (listeners[type] ?? []).forEach(handler => handler({})); },
+    dispatch(type, event = {}){ (listeners[type] ?? []).forEach(handler => handler(event)); },
   };
+  doc.documentElement = element('html', doc); doc.body = element('body', doc);
+  doc.documentElement.appendChild(doc.body); doc.body.innerHTML = fixture;
+  return doc;
 }
 
-function createWindow(){
+function createWindow({ reducedMotion = false } = {}){
   const listeners = {};
+  const matchMedia = query => ({ matches:query === '(prefers-reduced-motion: reduce)' && reducedMotion, addEventListener(){} });
   const win = {
-    innerHeight: 900, scrollY: 0, location: { origin: 'https://hotboard.test' },
-    matchMedia: () => ({ matches: false, addEventListener(){} }),
-    scrollTo(){},
-    addEventListener(type, handler){ (listeners[type] ??= []).push(handler); },
-    dispatch(type){ (listeners[type] ?? []).forEach(handler => handler({})); },
+    innerHeight:900, scrollY:0, location:{ origin:'https://hotboard.test' }, matchMedia, lastScroll:null,
+    scrollTo(options){ this.lastScroll = options; }, addEventListener(type, handler){ (listeners[type] ??= []).push(handler); },
+    dispatch(type, event = {}){ (listeners[type] ?? []).forEach(handler => handler(event)); },
   };
   win.parent = win;
   return win;
 }
-
-function createStorage(){
-  const map = new Map();
-  return {
-    get length(){ return map.size; },
-    key: index => [...map.keys()][index] ?? null,
-    getItem: key => map.has(key) ? map.get(key) : null,
-    setItem: (key, value) => { map.set(key, String(value)); },
-    removeItem: key => { map.delete(key); },
-  };
-}
+function createStorage(){const map=new Map();return{get length(){return map.size;},key:i=>[...map.keys()][i]??null,getItem:k=>map.has(k)?map.get(k):null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k)};}
 
 /* 虚拟时钟：时间只在 advance() 时前进，按到期顺序执行定时器，每步后让微任务与动画帧落定 */
 function createClock(){
@@ -142,12 +195,13 @@ function createFetch(){
   return { fetch, calls, reply };
 }
 
-function loadApp(){
-  const clock = createClock(), net = createFetch(), window = createWindow(), document = createDocument();
+function loadApp({ intersectionObserver = true, reducedMotion = false } = {}){
+  const clock = createClock(), net = createFetch(), window = createWindow({ reducedMotion }), document = createDocument();
   const names = ['window', 'document', 'sessionStorage', 'localStorage', 'fetch', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval',
     'requestAnimationFrame', 'cancelAnimationFrame', 'IntersectionObserver', 'matchMedia', 'performance', 'console', 'HTMLElement'];
+  const observer = intersectionObserver ? class { observe(){} unobserve(){} } : undefined;
   const values = [window, document, createStorage(), createStorage(), net.fetch, clock.setTimeout, clock.clearTimeout, clock.setInterval, clock.clearInterval,
-    clock.requestAnimationFrame, clock.cancelAnimationFrame, class { observe(){} unobserve(){} }, () => ({ matches: false, addEventListener(){} }),
+    clock.requestAnimationFrame, clock.cancelAnimationFrame, observer, window.matchMedia,
     { now: clock.now }, { ...console, warn(){} }, class {}];
   return { ...new Function(...names, source)(...values), clock, net, window, document, session: values[2] };
 }
@@ -353,4 +407,244 @@ test('已知平台的 http 链接升级为 https，其余保持原样，脚本�
   assert.match(html, /href="http:\/\/example\.org\/a\?b=1"/);
   assert.doesNotMatch(html, /javascript:/);
   assert.equal(JSON.parse(app.session.getItem('hotboard-cache-v1:tieba')).items.length, 3);
+});
+
+function readyApp(){
+  const app = loadApp();
+  app.SOURCES.forEach(src => { src._state = 'loaded'; });
+  return app;
+}
+function renderBoard(app, id, titles){
+  const src = app.SOURCES.find(s => s.id === id);
+  app.renderCardData(src, cardOf(app, id), titles.map((title, i) => ({ title, url:'https://example.test/' + i })), Date.now());
+  return cardOf(app, id);
+}
+const visibleRows = card => card.querySelectorAll('.rk').filter(li => !li.classList.contains('hide') && !li.classList.contains('over'));
+function search(app, text){ app.document.querySelector('#q').value = text; app.applySearch(); }
+function chooseTab(app, cat){ app.document.querySelector('#tabs').querySelectorAll('.tab').find(tab => tab.dataset.cat === cat).dispatch('click'); }
+
+test('搜索补全第 10 条之后的命中，清空后回收折叠 DOM', () => {
+  const app = readyApp();
+  const card = renderBoard(app, 'weibo', Array.from({ length:30 }, (_, i) => i === 0 || i === 14 ? '目标' + i : '其他' + i));
+  assert.equal(card.querySelectorAll('.rk').length, 10);
+  search(app, '目标');
+  assert.equal(card.querySelectorAll('.rk').length, 30);
+  assert.equal(visibleRows(card).length, 2);
+  assert.match(visibleRows(card)[1].querySelector('.rk-t').textContent, /14/);
+  assert.match(app.document.querySelector('#sstat').textContent, /匹配 2 条/);
+  search(app, '目标14');
+  assert.equal(visibleRows(card).length, 1);
+  search(app, '');
+  assert.equal(card.querySelectorAll('.rk').length, 10);
+  assert.equal(card.querySelector('.more').getAttribute('aria-expanded'), 'false');
+});
+
+test('搜索超过 10 条命中时可展开，清空后保留主动展开状态', async () => {
+  const app = readyApp();
+  const card = renderBoard(app, 'weibo', Array.from({ length:25 }, (_, i) => '目标' + i));
+  search(app, '目标');
+  assert.equal(visibleRows(card).length, 10);
+  assert.equal(card.querySelector('.card-ft').hidden, false);
+  assert.equal(card.querySelector('.more').textContent, '展开全部（匹配 25 条）');
+  card.querySelector('.more').dispatch('click'); await settle(app);
+  assert.equal(visibleRows(card).length, 25);
+  assert.equal(card.querySelector('.more').getAttribute('aria-expanded'), 'true');
+  search(app, '');
+  assert.equal(card.querySelectorAll('.rk').length, 25);
+  card.querySelector('.more').dispatch('click');
+  assert.equal(card.querySelectorAll('.rk').length, 10);
+});
+
+test('分类页签展开折叠网格，并更新 ARIA', () => {
+  const app = readyApp(), grid = app.document.querySelector('#grid-tech');
+  grid.previousElementSibling.querySelector('.cat-toggle').dispatch('click');
+  assert.equal(grid.classList.contains('folded'), true);
+  chooseTab(app, 'tech');
+  assert.equal(grid.classList.contains('folded'), false);
+  assert.equal(grid.previousElementSibling.querySelector('.cat-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal(cardOf(app, 'weibo').classList.contains('off'), true);
+  assert.equal(cardOf(app, 'github').classList.contains('off'), false);
+});
+
+test('搜索默认全站，选择分类后补载和失败汇总限定当前分类', async () => {
+  const app = readyApp();
+  renderBoard(app, 'weibo', ['目标综合']); renderBoard(app, 'github', ['目标科技']);
+  chooseTab(app, 'hot'); search(app, '目标');
+  assert.equal(app.searchSources().length, app.SOURCES.length);
+  assert.match(app.document.querySelector('#sstat').textContent, /匹配 2 条/);
+  const tech = app.SOURCES.find(s => s.id === 'juejin'), news = app.SOURCES.find(s => s.id === 'txnews');
+  tech._state = 'idle'; news._state = 'idle';
+  app.SOURCES.find(s => s.id === 'weibo')._state = 'error';
+  app.SOURCES.find(s => s.id === 'zhihu')._state = 'loading';
+  chooseTab(app, 'tech'); await settle(app);
+  assert.equal(app.net.calls.length, 1);
+  assert.match(app.net.calls[0].url, new RegExp(tech.cid));
+  assert.equal(news._state, 'idle');
+  await app.net.reply(0, feed('目标后续科技')); await settle(app);
+  assert.match(app.document.querySelector('#sstat').textContent, /当前分类 · 2 条/);
+  assert.equal(app.document.querySelector('#sstat').title, '');
+  assert.equal(app.document.querySelector('#src-alert').hidden, true);
+  assert.ok(app.searchSources().every(src => src.cat === 'tech'));
+});
+
+test('搜索中选择分类后清空搜索，分类按用户选择保持展开', async () => {
+  const app = readyApp(), grid = app.document.querySelector('#grid-tech');
+  app.setGridFolded(grid, true); renderBoard(app, 'github', ['目标']);
+  search(app, '目标');
+  assert.equal(grid.classList.contains('folded'), false);
+  chooseTab(app, 'tech'); await settle(app); search(app, '');
+  assert.equal(grid.classList.contains('folded'), false);
+});
+
+test('从折叠分类开始搜索，清除后恢复原折叠状态', () => {
+  const app = readyApp(), grid = app.document.querySelector('#grid-tech');
+  app.setActiveTab('tech', false); app.setGridFolded(grid, true);
+  search(app, '目标');
+  assert.equal(grid.classList.contains('folded'), false, '搜索期间临时展开');
+  search(app, '');
+  assert.equal(grid.classList.contains('folded'), true);
+  assert.equal(grid.previousElementSibling.querySelector('.cat-toggle').getAttribute('aria-expanded'), 'false');
+});
+
+test('关闭失败提示后切换普通分类不重新显示旧失败', () => {
+  const app = readyApp(), alert = app.document.querySelector('#src-alert');
+  const failed = ['weibo','zhihu','baidu'].map(id => app.SOURCES.find(src => src.id === id));
+  failed.forEach(src => { src._state = 'error'; });
+  app.updateSourceAlert(); assert.equal(alert.hidden, false);
+  app.document.querySelector('#src-alert-close').dispatch('click');
+  app.setActiveTab('tech', false); app.updateSourceAlert();
+  assert.equal(alert.hidden, true);
+  ['github','juejin','sspai'].forEach(id => { app.SOURCES.find(src => src.id === id)._state = 'error'; });
+  app.updateSourceAlert();
+  assert.equal(alert.hidden, false, '新的失败来源应重新显示提示');
+});
+
+test('缺少 IntersectionObserver 时仍初始化并在视口加载卡片', async () => {
+  const app = loadApp({ intersectionObserver:false });
+  assert.ok(app.document.querySelectorAll('.reveal').every(el => el.classList.contains('in')));
+  const card = cardOf(app, 'weibo');
+  card.getClientRects = () => [{}];
+  card.getBoundingClientRect = () => ({ top:0, bottom:300 });
+  app.loadNearViewport(); await settle(app);
+  assert.equal(app.net.calls.length, 1);
+  assert.match(app.net.calls[0].url, /api\/top\/list/);
+});
+
+test('悬浮按钮持有焦点时维持可见，失焦后跟随滚动隐藏', async () => {
+  const app = loadApp(), top = app.document.querySelector('#f-top');
+  app.document.documentElement.scrollHeight = 2200; app.window.scrollY = 1000;
+  app.floatCheck(); await settle(app);
+  assert.equal(top.classList.contains('show'), true);
+  top.focus(); app.window.scrollY = 0;
+  app.floatCheck(); await settle(app);
+  assert.equal(top.classList.contains('show'), true);
+  assert.equal(top.tabIndex, 0);
+  top.blur(); app.floatCheck(); await settle(app);
+  assert.equal(top.classList.contains('show'), false);
+  assert.equal(top.tabIndex, -1);
+
+  const bottom = app.document.querySelector('#f-bottom');
+  app.document.documentElement.scrollTop = 0;
+  app.floatCheck(); await settle(app);
+  assert.equal(bottom.classList.contains('show'), true);
+  bottom.focus(); app.window.scrollY = 1300;
+  app.floatCheck(); await settle(app);
+  assert.equal(bottom.classList.contains('show'), true);
+  assert.equal(bottom.tabIndex, 0);
+  bottom.blur(); app.floatCheck(); await settle(app);
+  assert.equal(bottom.classList.contains('show'), false);
+  assert.equal(bottom.tabIndex, -1);
+});
+
+test('减少动态效果偏好下浮动按钮采用即时滚动', () => {
+  const app = loadApp({ reducedMotion:true });
+  app.document.querySelector('#f-top').dispatch('click');
+  assert.equal(app.window.lastScroll.behavior, 'auto');
+  const animated = loadApp();
+  animated.document.querySelector('#f-top').dispatch('click');
+  assert.equal(animated.window.lastScroll.behavior, 'smooth');
+});
+
+test('联网补刷在搜索与弹窗结束后启动，重复 online 不重复发请求', async () => {
+  const app = loadApp(), src = app.SOURCES.find(s => s.id === 'weibo');
+  src._state = 'error';
+  app.document.querySelector('#q').value = '目标';
+  app.document.querySelector('#d-info').showModal();
+  app.window.dispatch('online'); app.window.dispatch('online'); await settle(app);
+  assert.equal(app.net.calls.length, 0);
+  search(app, ''); await settle(app);
+  assert.equal(app.net.calls.length, 0, '弹窗打开时保留补刷意图');
+  app.document.querySelector('#d-info').close(); await settle(app);
+  assert.equal(app.net.calls.length, 1);
+  await app.net.reply(0, feed('恢复')); await settle(app);
+  app.flushOnlineRefresh(); await settle(app);
+  assert.equal(app.net.calls.length, 1, '补刷完成后不循环重试');
+});
+
+test('在途刷新收到 online 后，搜索结束才补刷仍失败榜单', async () => {
+  const app = loadApp(), src = app.SOURCES.find(s => s.id === 'weibo');
+  app.SOURCES.splice(1); /* 隔离本榜，避免搜索补载其他闲置来源干扰请求计数 */
+  src._state = 'error'; src._refreshError = true;
+  const running = app.refreshAll(true, true, true); await settle(app);
+  app.document.querySelector('#q').value = '目标'; app.window.dispatch('online');
+  await app.net.reply(0, null, offline()); await settle(app); await running;
+  assert.equal(app.isStale(src), true);
+  assert.equal(app.net.calls.length, 1, '搜索期间不触发第二轮');
+  search(app, ''); await settle(app);
+  assert.equal(app.net.calls.length, 2);
+  await app.net.reply(1, feed('恢复')); await settle(app);
+  assert.equal(app.isStale(src), false);
+});
+
+test('跑马灯重建保留同来源焦点，目标消失后移到存活链接', () => {
+  const app = readyApp();
+  renderBoard(app, 'weibo', ['旧微博']); renderBoard(app, 'zhihu', ['知乎']); app.buildTicker();
+  const track = app.document.querySelector('#tk-track'), old = track.firstElementChild.querySelectorAll('.tk')[0];
+  old.focus(); renderBoard(app, 'weibo', ['新微博']); app.buildTicker();
+  const focused = app.document.activeElement;
+  assert.notEqual(focused, old); assert.equal(focused.dataset.source, 'weibo');
+  assert.match(focused.textContent, /新微博/); assert.equal(track.contains(focused), true);
+  app.SOURCES.find(src => src.id === 'weibo')._top = null; app.buildTicker();
+  assert.equal(app.document.activeElement.dataset.source, 'zhihu');
+  app.SOURCES.find(src => src.id === 'zhihu')._top = null; app.buildTicker();
+  assert.equal(app.document.activeElement, app.document.querySelector('#q'));
+});
+
+test('英文标题和跑马灯同时保证语言标注及 HTML 转义', () => {
+  const app = readyApp(), title = '<img src=x onerror="alert(1)"> & title';
+  const card = renderBoard(app, 'hackernews', Array.from({ length:12 }, () => title));
+  search(app, 'title'); app.buildTicker();
+  assert.equal(card.querySelectorAll('.rk-t').length, 12);
+  assert.ok(card.querySelectorAll('.rk-t').every(link => link.getAttribute('lang') === 'en'));
+  assert.equal(card.querySelectorAll('img').length, 1, '只有平台图标，没有注入图片');
+  assert.equal(card.querySelector('.rk-t').textContent, title);
+  const link = app.document.querySelector('#tk-track').firstElementChild.querySelector('.tk');
+  assert.equal(link.getAttribute('lang'), 'en'); assert.match(link.textContent, /<img/);
+  assert.equal(app.SOURCES.find(src => src.id === 'weibo').lang, undefined);
+  assert.equal(app.SOURCES.find(src => src.id === 'x').lang, undefined);
+});
+
+test('并发结果合并播报，忙碌状态清除，弹窗关闭后补播', async () => {
+  const app = loadApp(), sources = app.SOURCES.filter(src => ['weibo','zhihu'].includes(src.id));
+  sources.forEach(src => app.enqueueLoad(src, cardOf(app, src.id), {}));
+  assert.equal(cardOf(app, 'weibo').querySelector('.card-bd').getAttribute('aria-busy'), 'true');
+  await app.net.reply(0, feed('第一条')); await app.net.reply(1, feed('第二条')); await settle(app);
+  assert.equal(cardOf(app, 'weibo').querySelector('.card-bd').getAttribute('aria-busy'), null);
+  assert.equal(app.document.querySelector('#load-status').textContent, '');
+  await app.clock.advance(500);
+  assert.match(app.document.querySelector('#load-status').textContent, /成功 2 个/);
+  app.document.querySelector('#d-info').showModal();
+  const src = sources[0]; app.enqueueLoad(src, cardOf(app, src.id), { force:true }); await settle(app);
+  await app.net.reply(2, null, offline()); await app.clock.advance(500);
+  assert.match(app.document.querySelector('#load-status').textContent, /成功 2 个/);
+  app.document.querySelector('#d-info').close(); await settle(app);
+  assert.match(app.document.querySelector('#load-status').textContent, /微博热搜刷新失败，显示上次数据/);
+});
+
+test('X 全球加 62 个国家地区，App Store 34 项，全球请求无地区路径', () => {
+  const app = loadApp();
+  assert.equal(app.X_REGIONS.length, 63); assert.equal(app.APP_REGIONS.length, 34);
+  const src = app.SOURCES.find(s => s.id === 'x'); src.region = 'worldwide';
+  app.enqueueLoad(src, cardOf(app, src.id), {});
+  assert.equal(app.net.calls[0].url, 'https://cors.redoc.ly/https://getdaytrends.com/');
 });

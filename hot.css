@@ -1,4 +1,4 @@
-/* 自托管字体子集：新增展示文案后运行 node scripts/build-fonts.mjs 重新生成 */
+/* 自托管字体子集：新增展示文案后如需完整字形，请重新生成对应字体子集 */
 @font-face{
   font-family:'ZCOOL QingKe HuangYou';font-style:normal;font-weight:400;font-display:swap;
   src:url('fonts/zcool-ui.woff2') format('woff2');

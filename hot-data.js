@@ -139,7 +139,7 @@ const SOURCES = [
   /* 海外媒体：经 Redocly 代理读取官方 RSS，按发布时间展示 */
   { id:'bbc', lang:'en',        cat:'global', name:'BBC 新闻',      char:'BBC', color:'#bb1919', sub:'World News 国际新闻',  api:'rss', nohot:true, feed:'https://feeds.bbci.co.uk/news/world/rss.xml', home:'https://www.bbc.com/news/world' },
   { id:'nyt', lang:'en',        cat:'global', name:'纽约时报',      char:'NYT', color:'#000000', sub:'World 国际新闻',       api:'rss', nohot:true, feed:'https://rss.nytimes.com/services/xml/rss/nyt/World.xml', home:'https://www.nytimes.com/section/world' },
-  { id:'guardian', lang:'en',   cat:'global', name:'卫报',          char:'卫',  color:'#052962', sub:'World 国际新闻',       api:'rss', nohot:true, feed:'https://www.theguardian.com/world/rss', home:'https://www.theguardian.com/world' },
+  { id:'guardian', lang:'en',   cat:'global', name:'卫报',          char:'卫',  color:'#052962', sub:'World 国际新闻',       api:'rss2json', nohot:true, feed:'https://www.theguardian.com/world/rss', home:'https://www.theguardian.com/world' },
   { id:'aljazeera', lang:'en',  cat:'global', name:'半岛电视台',    char:'半',  color:'#f7a800', sub:'国际新闻头条',         api:'rss', nohot:true, feed:'https://www.aljazeera.com/xml/rss/all.xml', home:'https://www.aljazeera.com/' },
   { id:'npr', lang:'en',        cat:'global', name:'NPR',           char:'NPR', color:'#d71920', sub:'Top Stories 头条新闻', api:'rss', nohot:true, feed:'https://feeds.npr.org/1001/rss.xml', home:'https://www.npr.org/sections/news/' },
   { id:'dw', lang:'en',         cat:'global', name:'德国之声',      char:'DW',  color:'#0091d5', sub:'World 国际新闻',       api:'rss', nohot:true, feed:'https://rss.dw.com/rdf/rss-en-world', home:'https://www.dw.com/en/world/s-1429' },
@@ -158,7 +158,7 @@ const SOURCES = [
   { id:'dongqiudi',  cat:'fun',    name:'懂球帝',        char:'球', color:'#16a34a', sub:'足球热点榜',           cid:'n3moBE1eN5', nohot:true,         home:'https://www.dongqiudi.com/' },
   { id:'kuaishou',   cat:'fun',    name:'快手',          char:'快', color:'#ff5000', sub:'快手热榜',             cid:'MZd7PrPerO',                     home:'https://www.kuaishou.com/' },
   { id:'maoyan',     cat:'fun',    name:'猫眼电影',      char:'猫', color:'#ef4238', sub:'电影热度榜',           cid:'9JndkpJe3V', nohot:true,         home:'https://www.maoyan.com/' },
-  { id:'imdb',       cat:'fun',    name:'IMDb',          char:'IMDb', color:'#f5c518', sub:'Most Popular 影视榜', cid:'VaobbkqoAj', nohot:true,          home:'https://www.imdb.com/chart/moviemeter/' },
+  { id:'imdb',       cat:'fun',    name:'IMDb',          char:'IMDb', color:'#f5c518', sub:'Most Popular 影视榜', api:'cinemeta', nohot:true,          home:'https://www.imdb.com/chart/moviemeter/' },
 ];
 
 /* 官方图标（本地资源，加载失败时回退为字符徽标） */
@@ -188,6 +188,16 @@ const SCROLL_THROTTLE_MS = 150;  /* 滚动兜底加载节流 */
 const REGION_DEBOUNCE_MS = 350;  /* 地区切换刷新去抖 */
 const VIEWPORT_MARGIN = 600;     /* 视口预加载边距 */
 const FAIL_ALERT_MIN = 3;        /* 失败提示条显示的失败数阈值 */
+const REVEAL_CLEAR_MS = 700;     /* 浮现过渡完成后清除卡片入场延迟 */
+const FLOAT_TOP_MIN = 420;       /* 页面滚过该距离才显示回顶按钮 */
+const FLOAT_BOTTOM_SPAN = 600;   /* 页面高度超过该值才显示到底部按钮 */
+const ANNOUNCE_BATCH_MS = 500;   /* 加载结果合并播报的批处理窗口 */
+const RENDER_WATCHDOG_MS = 300;  /* 渲染看门狗轮询间隔 */
+const RENDER_STALL_MS = 500;     /* 出队间隔超过该值视为 rAF 未推进 */
+const TICKER_DELAY_MS = 300;     /* 头部播报延迟重建 */
+const TICKER_RESUME_MS = 2500;   /* 触屏轻触后恢复跑马灯 */
+const SEARCH_FALLBACK_MS = 200;  /* rAF 失效时搜索过滤兜底延迟 */
+const FLOAT_FALLBACK_MS = 200;   /* rAF 失效时浮钮状态兜底延迟 */
 
 /* 时间戳绕过 CDN 缓存，减少榜单滞后 */
 const API_CODELIFE = id => `https://api.codelife.cc/api/top/list?lang=cn&id=${encodeURIComponent(id)}&_=${Date.now()}`;
@@ -212,6 +222,10 @@ const API_SINA_HOT   = () => {
 };
 const API_NETEASE    = 'https://cors.redoc.ly/https://m.163.com/fe/api/hot/news/flow';
 const API_THEPAPER   = 'https://cors.redoc.ly/https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar';
+/* 卫报拒绝 Redocly 代理（403）；rss2json 支持 CORS，将 RSS 转为 JSON 读取 */
+const API_RSS2JSON   = feed => `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feed)}`;
+/* IMDb 的 Codelife 榜单已返回空数组；改用 Cinemeta 公开榜单 JSON（含 IMDb ID 与评分），使用其最终地址避免重定向 */
+const API_CINEMETA   = 'https://cinemeta-catalogs.strem.io/top/catalog/movie/top.json';
 
 /* 已确认支持 HTTPS 的来源域名：上游偶尔返回 http:// 链接，按域名升级；其余 http:// 链接保持原样 */
 const HTTPS_HOSTS = new Set(['post.smzdm.com', 'tieba.baidu.com']);
@@ -381,6 +395,17 @@ async function loadRSS(src, signal){
   if (items.length) return items;
   throw new Error('新闻 RSS 数据异常');
 }
+/* rss2json：把 RSS 转为跨域可读的 JSON，供拒绝 Redocly 代理的来源使用 */
+async function loadRSS2JSON(src, signal){
+  const j = await getJSON(API_RSS2JSON(src.feed), 18000, signal);
+  if (j?.status !== 'ok' || !Array.isArray(j.items)) throw new Error('RSS2JSON 数据异常');
+  const items = j.items.map(it => ({
+    title: String(it.title ?? '').replace(/\s+/g, ' ').trim(),
+    url: String(it.link ?? '').trim(),
+  })).filter(it => it.title && it.url).slice(0, 30);
+  if (items.length) return items;
+  throw new Error('新闻 RSS 数据异常');
+}
 async function loadHN(_src, signal){
   const j = await getJSON(API_HN, 12000, signal);
   if (j && Array.isArray(j.hits) && j.hits.length){
@@ -395,16 +420,31 @@ async function loadDevto(_src, signal){
   }
   throw new Error('dev.to 数据异常');
 }
+/* Cinemeta 影视榜：从 metas 取 IMDb 条目并跳转 IMDb 作品页 */
+async function loadCinemeta(_src, signal){
+  const j = await getJSON(API_CINEMETA, 12000, signal);
+  const metas = j?.metas;
+  if (Array.isArray(metas) && metas.length){
+    const items = metas.map(m => ({
+      title: m?.name ?? '',
+      url: m?.imdb_id ? `https://www.imdb.com/title/${encodeURIComponent(m.imdb_id)}/` : '',
+    })).filter(it => it.title && it.url).slice(0, 30);
+    if (items.length) return items;
+  }
+  throw new Error('IMDb 数据异常');
+}
 const LOADERS = {
   'sina-hot': loadSinaHot,
   netease: loadNeteaseHot,
   thepaper: loadThePaperHot,
   rss: loadRSS,
+  rss2json: loadRSS2JSON,
   douban: loadDouban,
   x: loadX,
   appstore: loadAppStore,
   hn: loadHN,
   devto: loadDevto,
+  cinemeta: loadCinemeta,
 };
 function validateSources(){
   const seen = new Set();
@@ -413,7 +453,7 @@ function validateSources(){
     seen.add(src.id);
     if (!src.cid && !src.api) console.warn('[hotboard] 数据源缺少 cid/api', src.id);
     if (src.api && !LOADERS[src.api]) console.warn('[hotboard] 未知 api', src.id, src.api);
-    if (src.api === 'rss' && !src.feed) console.warn('[hotboard] RSS 数据源缺少 feed', src.id);
+    if ((src.api === 'rss' || src.api === 'rss2json') && !src.feed) console.warn('[hotboard] RSS 数据源缺少 feed', src.id);
     if (src.regions && !src.regions.some(r => r.id === src.region)) console.warn('[hotboard] 默认地区无效', src.id, src.region);
     if (!ICONS[src.id]) console.warn('[hotboard] 数据源缺少图标', src.id);
   });
@@ -423,8 +463,9 @@ async function loadSource(src, signal){
   const custom = LOADERS[src.api];
   if (custom) return custom(src, signal);
   const j = await getJSON(API_CODELIFE(src.cid), 12000, signal);
-  if (j && j.code === 200 && Array.isArray(j.data) && j.data.length){
-    return j.data.map(it => ({ title: it.title, hot: src.nohot ? '' : it.hotValue, url: it.link }));
-  }
-  throw new Error('主源数据异常');
+  if (!j || j.code !== 200 || !Array.isArray(j.data) || !j.data.length) throw new Error('主源数据异常');
+  /* 区分“接口报错/空数组”与“返回了条目但结构不符合预期”，便于排查第三方改版 */
+  const rows = j.data.filter(it => it && typeof it === 'object' && it.title != null && it.link != null);
+  if (!rows.length) throw new Error('主源条目结构异常');
+  return rows.map(it => ({ title: it.title, hot: src.nohot ? '' : it.hotValue, url: it.link }));
 }

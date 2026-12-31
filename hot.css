@@ -163,7 +163,7 @@ html.theme-vt .tbtn svg{transition:none !important}
 @keyframes marq{to{transform:translateX(-50%)}}
 .tk-group{display:flex;align-items:center;gap:34px;padding-right:34px}
 .tk{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);white-space:nowrap;transition:color .2s}
-.tk:hover{color:var(--accent)}
+.tk:hover,.tk:focus-visible{color:var(--accent)}
 .tk i{
   font-style:normal;font-family:var(--font-display);font-size:11px;line-height:1;
   width:22px;height:22px;padding:0;border-radius:6px;flex:none;overflow:hidden;
@@ -216,7 +216,6 @@ html.theme-vt .tbtn svg{transition:none !important}
 .sstat[hidden]{display:none}
 @keyframes stat-in{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}
 .search-empty{margin:28px auto;text-align:center;color:var(--muted);font-size:13px;line-height:1.8}
-.search-hint{margin:2px 9px 8px;color:var(--muted);font-size:12px;line-height:1.5}
 .card.search-hide,.grid.search-hide,.cat-label.search-hide{display:none}
 .err-detail{display:block;margin-top:4px;color:var(--muted);font-size:11px;line-height:1.5}
 .tabs{display:flex;gap:4px;flex-wrap:wrap}
@@ -266,7 +265,6 @@ body.searching .next{display:none}
 .card:has(.sk){contain-intrinsic-size:auto 375px}
 .card:hover{transform:translateY(-3px);box-shadow:var(--shadow);border-color:color-mix(in srgb,var(--accent) 32%,var(--line))}
 .card.off{display:none}
-.card.dim{opacity:.32;filter:grayscale(.7)}
 /* 滚动浮现 */
 .reveal{opacity:0;transform:translateY(16px)}
 .reveal.in{opacity:1;transform:translateY(0);transition:opacity .55s cubic-bezier(.22,1,.36,1),transform .55s cubic-bezier(.22,1,.36,1),box-shadow .25s ease,border-color .25s ease}
@@ -295,9 +293,10 @@ body.searching .next{display:none}
 .pmeta h3 a:hover{color:var(--accent)}
 .pmeta h3 .ext{width:12px;height:12px;flex:none;color:var(--accent);opacity:0;transform:translate(-3px,3px);transition:opacity .22s ease,transform .22s ease}
 .pmeta h3 a:hover .ext,.pmeta h3 a:focus-visible .ext{opacity:.9;transform:none}
-.pmeta p{font-size:11px;color:var(--muted);margin-top:2px;display:flex;gap:8px;align-items:center;white-space:nowrap;overflow:hidden}
-.ptime{font-family:var(--font-mono);font-size:10.5px;color:var(--accent2-ink)}
-.src-tag{flex:none;padding:1px 4px;border:1px solid var(--line);border-radius:4px;color:var(--muted);font:600 8.5px var(--font-mono);line-height:1.4;letter-spacing:.4px}
+.pmeta p{font-size:11px;color:var(--muted);margin-top:2px;display:flex;gap:8px;align-items:center;min-width:0;overflow:hidden}
+.psub{min-width:0;flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ptime{font-family:var(--font-mono);font-size:10.5px;color:var(--accent2-ink);flex:none;white-space:nowrap}
+.src-tag{flex:none;padding:1px 4px;border:1px solid var(--line);border-radius:4px;color:var(--muted);font:600 8.5px var(--font-mono);line-height:1.4;letter-spacing:.4px;white-space:nowrap}
 .card-refresh{width:30px;height:30px;border-radius:8px}
 .card-refresh svg{width:14px;height:14px}
 
@@ -520,8 +519,8 @@ noscript .ns{max-width:520px;margin:80px auto;text-align:center;font-size:15px;c
   .clock .time{font-size:21px}
   .search input{width:170px;font-size:16px}
   .grid{grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
-  .pmeta p{flex-wrap:wrap;white-space:normal;row-gap:1px}
-  .ptime{flex:none}
+  .pmeta p{flex-wrap:wrap;row-gap:1px}
+  .psub{flex:0 1 auto;white-space:normal;overflow:visible;text-overflow:clip}
   .next{display:none}
   .floats{right:16px}
 }
@@ -546,8 +545,9 @@ noscript .ns{max-width:520px;margin:80px auto;text-align:center;font-size:15px;c
   .clock .time{font-size:17px}
   .clock .date{display:none}
   .iconbtn{width:44px;height:44px}
-  .ticker{height:40px}
+  .ticker{height:44px}
   .tk-label{padding:0 10px;font-size:12px}
+  .tk{min-height:44px}
   .controls{padding:10px 0 8px}
   .controls .wrap{gap:10px}
   .tabs{order:3;width:100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px;-webkit-overflow-scrolling:touch;position:relative}
@@ -575,7 +575,7 @@ noscript .ns{max-width:520px;margin:80px auto;text-align:center;font-size:15px;c
   .pmeta h3{font-size:16px}
   .card-bd{padding:2px 6px 6px}
   .rk{padding:0 8px}
-  .rk-t{display:flex;align-items:center;min-height:44px;font-size:13px}
+  .rk-t{display:block;min-height:44px;line-height:44px;font-size:13px}
   .card-ft.region{padding:7px 8px}
   .more{min-height:44px;padding:12px 9px}
   .region-select{max-width:145px;min-height:44px;padding:9px 28px 9px 12px}

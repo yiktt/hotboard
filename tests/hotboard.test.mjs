@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /* 按页面顺序装载两个经典脚本，末尾导出句柄只用于状态测试。 */
 const source = ['hot-data.js', 'hot.js'].map(file => readFileSync(join(root, file), 'utf8')).join('\n')
-  + '\n;return { SOURCES, X_REGIONS, APP_REGIONS, cardMap, enqueueLoad, isStale, refreshAll, applySearch, setActiveTab, setGridFolded, buildTicker, renderCardData, searchSources, updateSourceAlert, loadNearViewport, floatCheck, flushOnlineRefresh, flushLoadAnnouncements, get refreshAfterOnline(){ return refreshAfterOnline; } };';
+  + '\n;return { SOURCES, X_REGIONS, APP_REGIONS, cardMap, enqueueLoad, isStale, refreshAll, applySearch, setActiveTab, setGridFolded, buildTicker, renderCardData, clearCardData, revealInView, loadGridCards, fmtHot, searchSources, updateSourceAlert, loadNearViewport, floatCheck, flushOnlineRefresh, flushLoadAnnouncements, loadSource, get refreshAfterOnline(){ return refreshAfterOnline; } };';
 const fixture = readFileSync(join(root, 'index.html'), 'utf8').split('<body>')[1].split('</body>')[0];
 const decode = text => text.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
@@ -647,4 +647,237 @@ test('X 全球加 62 个国家地区，App Store 34 项，全球请求无地区�
   const src = app.SOURCES.find(s => s.id === 'x'); src.region = 'worldwide';
   app.enqueueLoad(src, cardOf(app, src.id), {});
   assert.equal(app.net.calls[0].url, 'https://cors.redoc.ly/https://getdaytrends.com/');
+});
+
+test('搜索中切换地区后，新地区列表立即套用当前过滤条件', async () => {
+  const app = readyApp();
+  const src = app.SOURCES.find(s => s.id === 'appstore');
+  const card = cardOf(app, 'appstore');
+  const usItems = [{ title:'US 命中项', url:'https://example.test/us1' }, { title:'US 排除项', url:'https://example.test/us2' }];
+  const jpItems = [{ title:'JP 命中项', url:'https://example.test/jp1' }, { title:'JP 排除项', url:'https://example.test/jp2' }];
+  app.renderCardData(src, card, usItems, Date.now());
+  app.session.setItem('hotboard-cache-v1:appstore:us', JSON.stringify({ t: Date.now(), items: usItems }));
+  app.session.setItem('hotboard-cache-v1:appstore:jp', JSON.stringify({ t: Date.now(), items: jpItems }));
+  search(app, '命中');
+  assert.equal(card.querySelectorAll('.rk').filter(li => !li.classList.contains('hide')).length, 1);
+  const select = card.querySelector('.region-select');
+  select.value = 'jp';
+  select.dispatch('change');
+  const visible = () => card.querySelectorAll('.rk').filter(li => !li.classList.contains('hide'));
+  assert.equal(visible().length, 1, '切换地区后下一帧前过滤已生效');
+  assert.match(visible()[0].querySelector('.rk-t').textContent, /JP 命中项/);
+});
+
+test('清空卡片数据会重置展开状态', () => {
+  const app = readyApp();
+  const src = app.SOURCES.find(s => s.id === 'weibo');
+  const card = cardOf(app, 'weibo');
+  const items = Array.from({ length: 20 }, (_, i) => ({ title: 't' + i, url: 'https://example.test/' + i }));
+  src._expanded = true;
+  app.renderCardData(src, card, items, Date.now());
+  app.clearCardData(src, card);
+  assert.equal(src._expanded, false);
+  assert.equal(src._hydrated, false);
+  assert.equal(card.querySelectorAll('.rk').length, 0);
+});
+
+test('视口兜底与分类补载跳过错误来源，显式重试仍会恢复', async () => {
+  const app = readyApp();
+  const src = app.SOURCES.find(s => s.id === 'weibo');
+  const card = cardOf(app, 'weibo');
+  card.getClientRects = () => [{}];
+  card.getBoundingClientRect = () => ({ top: 0, bottom: 300 });
+  src._state = 'error';
+  app.loadNearViewport();
+  assert.equal(app.net.calls.length, 0, '错误来源不被视口兜底自动重试');
+  const grid = app.document.querySelector('#grid-hot');
+  grid.querySelectorAll('.card').forEach(el => { if (el._src !== src) el._src._state = 'loaded'; });
+  app.loadGridCards(grid);
+  assert.equal(app.net.calls.length, 0, '错误来源不被分类补载自动重试');
+  app.enqueueLoad(src, card, { force: true });
+  assert.equal(app.net.calls.length, 1, '显式刷新仍可恢复错误来源');
+});
+
+test('关闭失败提示后不因分类切换重弹，出现新失败来源时重新提示', () => {
+  const app = readyApp(), alert = app.document.querySelector('#src-alert');
+  ['weibo', 'zhihu', 'baidu'].forEach(id => { app.SOURCES.find(src => src.id === id)._state = 'error'; });
+  app.updateSourceAlert();
+  assert.equal(alert.hidden, false);
+  app.document.querySelector('#src-alert-close').dispatch('click');
+  assert.equal(alert.hidden, true);
+  app.setActiveTab('tech', false); app.updateSourceAlert();
+  assert.equal(alert.hidden, true, '旧失败集合不重新弹出');
+  app.SOURCES.find(src => src.id === 'github')._state = 'error';
+  app.updateSourceAlert();
+  assert.equal(alert.hidden, false, '出现新的失败来源后重新提示');
+});
+
+test('视口内的揭示元素在 IO 不回调时也能显现，并清除入场过渡延迟', async () => {
+  const app = loadApp({ intersectionObserver: true });
+  const all = app.document.querySelectorAll('.card');
+  const card = all[0];
+  const offscreen = all[1];
+  /* 测试桩不实现布局：模拟 revealInView 所需的相交矩形 */
+  card.getClientRects = () => [{}];
+  card.getBoundingClientRect = () => ({ top: 0, bottom: 300 });
+  offscreen.getClientRects = () => [{}];
+  offscreen.getBoundingClientRect = () => ({ top: 5000, bottom: 5300 });
+  card.classList.remove('in');
+  offscreen.classList.remove('in');
+  card.style.transitionDelay = '70ms';
+  app.revealInView();
+  assert.equal(card.classList.contains('in'), true);
+  assert.equal(offscreen.classList.contains('in'), false);
+  assert.equal(card.style.transitionDelay, '70ms');
+  await app.clock.advance(700);
+  assert.equal(card.style.transitionDelay, '');
+});
+
+test('折叠分类后浮钮状态会随布局变化立即重算', async () => {
+  const app = loadApp();
+  app.window.innerHeight = 900;
+  app.document.documentElement.scrollHeight = 2200;
+  app.document.documentElement.scrollTop = 0;
+  app.window.scrollY = 0;
+  app.floatCheck();
+  await settle(app);
+  const bottom = app.document.querySelector('#f-bottom');
+  assert.equal(bottom.classList.contains('show'), true);
+  app.document.documentElement.scrollHeight = 300;
+  app.setGridFolded(app.document.querySelector('#grid-tech'), true);
+  await settle(app);
+  assert.equal(bottom.classList.contains('show'), false);
+  assert.equal(bottom.tabIndex, -1);
+});
+
+test('输入法组词期间不触发搜索，组词结束后正常搜索', async () => {
+  const app = readyApp();
+  renderBoard(app, 'weibo', ['中文字段一', '其他']);
+  const q = app.document.querySelector('#q');
+  q.dispatch('compositionstart');
+  q.value = 'zhong';
+  q.dispatch('input', { isComposing: true });
+  await app.clock.advance(500);
+  assert.equal(app.document.body.classList.contains('searching'), false);
+  q.value = '中';
+  q.dispatch('compositionend');
+  await app.clock.advance(500);
+  assert.equal(app.document.body.classList.contains('searching'), true);
+  assert.match(app.document.querySelector('#sstat').textContent, /匹配 1 条/);
+});
+
+test('fmtHot 对含万亿的异常长串同样截断', () => {
+  const app = loadApp();
+  assert.equal(app.fmtHot('9.9万亿'), '9.9万亿');
+  assert.equal(app.fmtHot('万亿'.repeat(30)).length, 25);
+  assert.equal(app.fmtHot({}), '');
+  assert.equal(app.fmtHot(12345678), '1234.6万');
+});
+
+test('切换分类与展开分类后，新露出的视口内卡片会补齐显现', async () => {
+  const app = readyApp();
+  const tech = app.document.querySelectorAll('#grid-tech .card');
+  tech.forEach(c => {
+    c.getClientRects = () => [{}];
+    c.getBoundingClientRect = () => ({ top: 100, bottom: 400, left: 0, right: 300 });
+    c.classList.remove('in');
+  });
+  app.setActiveTab('tech', false);
+  assert.equal(tech[0].classList.contains('in'), true, '切换分类后视口内卡片补齐显现');
+  const hotCard = app.document.querySelector('#grid-hot .card');
+  hotCard.classList.remove('in');
+  hotCard.getClientRects = () => [{}];
+  hotCard.getBoundingClientRect = () => ({ top: 100, bottom: 400, left: 0, right: 300 });
+  const hotGrid = app.document.querySelector('#grid-hot');
+  app.setGridFolded(hotGrid, true);
+  app.setGridFolded(hotGrid, false);
+  assert.equal(hotCard.classList.contains('in'), true, '展开分类后视口内卡片补齐显现');
+});
+
+test('地区切换会先清除本次失败状态，再按当前搜索词重新过滤', async () => {
+  const app = readyApp();
+  const src = app.SOURCES.find(s => s.id === 'appstore');
+  const card = cardOf(app, 'appstore');
+  const items = [{ title:'命中项', url:'https://example.test/1' }, { title:'排除项', url:'https://example.test/2' }];
+  app.session.setItem('hotboard-cache-v1:appstore:jp', JSON.stringify({ t: Date.now(), items }));
+  src.region = 'us';
+  src._refreshError = true;
+  app.renderCardData(src, card, items, Date.now());
+  search(app, '命中');
+  const select = card.querySelector('.region-select');
+  select.value = 'jp';
+  select.dispatch('change');
+  assert.equal(src._refreshError, false, '切换地区后旧的刷新失败标记应清除');
+  const visible = card.querySelectorAll('.rk').filter(li => !li.classList.contains('hide'));
+  assert.equal(visible.length, 1);
+  assert.match(visible[0].querySelector('.rk-t').textContent, /命中项/);
+});
+
+test('搜索中切换分类会提示当前搜索范围，清空后恢复原分类', async () => {
+  const app = readyApp();
+  renderBoard(app, 'weibo', ['目标综合']); renderBoard(app, 'github', ['目标科技']);
+  app.setActiveTab('hot', false);
+  search(app, '目标');
+  chooseTab(app, 'tech');
+  await settle(app);
+  assert.equal(app.searchSources().length, app.SOURCES.filter(s => s.cat === 'tech').length);
+  assert.equal(app.document.querySelectorAll('.toast').length, 2, '进入搜索与切换分类各有一次提示');
+  search(app, '');
+  assert.equal(app.document.querySelector('#tabs .tab.on')?.dataset.cat, 'tech');
+});
+
+test('主源条目结构异常时给出可区分的错误信息', async () => {
+  const app = loadApp();
+  const src = app.SOURCES.find(s => s.id === 'weibo');
+  const invalid = assert.rejects(app.loadSource(src), /主源条目结构异常/);
+  assert.equal(app.net.calls.length, 1);
+  await app.net.reply(0, { code: 200, data: [{ foo: 'bar' }] });
+  await invalid;
+  const empty = assert.rejects(app.loadSource(src), /主源数据异常/);
+  await app.net.reply(1, { code: 200, data: [] });
+  await empty;
+});
+
+test('卫报经 rss2json 解析 JSON 标题与链接', async () => {
+  const app = loadApp();
+  const src = app.SOURCES.find(s => s.id === 'guardian');
+  const pending = app.loadSource(src);
+  assert.equal(app.net.calls.length, 1);
+  assert.match(app.net.calls[0].url, /^https:\/\/api\.rss2json\.com\/v1\/api\.json\?rss_url=https%3A%2F%2Fwww\.theguardian\.com%2Fworld%2Frss$/);
+  await app.net.reply(0, { status: 'ok', items: [
+    { title: '  Guardian headline  ', link: 'https://www.theguardian.com/world/2026/dec/31/story' },
+    { title: '缺链接', link: '' },
+  ] });
+  const items = await pending;
+  assert.deepEqual(items, [{ title: 'Guardian headline', url: 'https://www.theguardian.com/world/2026/dec/31/story' }]);
+});
+
+test('rss2json 返回非 ok 状态时报错', async () => {
+  const app = loadApp();
+  const src = app.SOURCES.find(s => s.id === 'guardian');
+  const pending = assert.rejects(app.loadSource(src), /RSS2JSON 数据异常/);
+  await app.net.reply(0, { status: 'error', items: [] });
+  await pending;
+});
+
+test('IMDb 经 Cinemeta 取条目并生成作品页链接', async () => {
+  const app = loadApp();
+  const src = app.SOURCES.find(s => s.id === 'imdb');
+  const pending = app.loadSource(src);
+  assert.equal(app.net.calls.length, 1);
+  assert.match(app.net.calls[0].url, /^https:\/\/cinemeta-catalogs\.strem\.io\/top\/catalog\/movie\/top\.json$/);
+  await app.net.reply(0, { metas: [
+    { name: 'Dune: Part Two', imdb_id: 'tt15239678', imdbRating: '8.4' },
+    { name: '无 ID' },
+  ] });
+  const items = await pending;
+  assert.deepEqual(items, [{ title: 'Dune: Part Two', url: 'https://www.imdb.com/title/tt15239678/' }]);
+});
+
+test('Cinemeta 返回空列表时报错', async () => {
+  const app = loadApp();
+  const src = app.SOURCES.find(s => s.id === 'imdb');
+  const pending = assert.rejects(app.loadSource(src), /IMDb 数据异常/);
+  await app.net.reply(0, { metas: [] });
+  await pending;
 });

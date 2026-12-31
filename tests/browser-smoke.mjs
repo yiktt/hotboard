@@ -384,3 +384,58 @@ test('floating-button focus stays visible and reduced-motion scrolling is immedi
     await context.close();
   }
 });
+
+test('without IntersectionObserver cards still reveal and load in viewport', { timeout: 30000 }, async () => {
+  const { context, page, pageErrors } = await openApp({
+    initScript: () => { delete window.IntersectionObserver; },
+  });
+  try {
+    await waitForLoadedCard(page);
+    const visible = await page.evaluate(() => [...document.querySelectorAll('.card')]
+      .filter(card => card.getBoundingClientRect().top < innerHeight && card.getBoundingClientRect().bottom > 0)
+      .map(card => ({ in: card.classList.contains('in'), opacity: Number(getComputedStyle(card).opacity) })));
+    assert.ok(visible.length > 0);
+    assert.ok(visible.every(card => card.in && card.opacity > 0.9), '视口内卡片应显现');
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test('switching and unfolding categories reveals newly visible cards', { timeout: 30000 }, async () => {
+  const { context, page, pageErrors } = await openApp({
+    initScript: () => { delete window.IntersectionObserver; },
+  });
+  try {
+    await page.locator('#tabs [data-cat="tech"]').click();
+    await page.waitForFunction(() => {
+      const cards = [...document.querySelectorAll('#grid-tech .card')].filter(card => card.getBoundingClientRect().top < innerHeight);
+      return cards.length > 0 && cards.every(card => card.classList.contains('in'));
+    }, null, { timeout: 10000 });
+    await page.locator('.cat-label[data-cat="hot"] .cat-toggle').click();
+    await page.locator('.cat-label[data-cat="hot"] .cat-toggle').click();
+    await page.waitForFunction(() => {
+      const cards = [...document.querySelectorAll('#grid-hot .card')].filter(card => card.getBoundingClientRect().top < innerHeight);
+      return cards.length > 0 && cards.every(card => card.classList.contains('in'));
+    }, null, { timeout: 10000 });
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test('folding all categories hides the bottom floating button', { timeout: 30000 }, async () => {
+  const { context, page } = await openApp();
+  try {
+    await waitForLoadedCard(page);
+    await page.evaluate(() => document.querySelectorAll('.cat-toggle').forEach(button => button.click()));
+    await page.waitForFunction(() => {
+      const button = document.querySelector('#f-bottom');
+      return !button.classList.contains('show') && button.tabIndex === -1;
+    }, null, { timeout: 5000 });
+    await page.evaluate(() => document.querySelectorAll('.cat-toggle').forEach(button => button.click()));
+    await page.waitForFunction(() => document.querySelector('#f-bottom').classList.contains('show'), null, { timeout: 5000 });
+  } finally {
+    await context.close();
+  }
+});

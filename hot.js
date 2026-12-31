@@ -31,7 +31,7 @@ function fmtHot(h){
   if (typeof h !== 'string' && typeof h !== 'number') return '';
   const s = String(h).trim();
   if (!s) return '';
-  if (/[万亿]/.test(s)) return s;
+  if (/[万亿]/.test(s)) return s.length > 24 ? s.slice(0, 24) + '…' : s;
   const n = Number(s.replace(/[, ]/g,''));
   if (!isNaN(n) && n >= 1e8) return (n/1e8).toFixed(1) + '亿';
   if (!isNaN(n) && n >= 1e4) return (n/1e4).toFixed(1) + '万';
@@ -42,24 +42,30 @@ function fmtStamp(ts){
   const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
   return sameDay ? fmtTime(ts) : `${d.getMonth()+1}/${d.getDate()} ${fmtTime(ts)}`;
 }
+const TOAST_SHOW_MS = 3600;
+const TOAST_FADE_MS = 400;
 function toast(msg){
   const box = $('#toasts');
   const el = document.createElement('div');
   el.className = 'toast'; el.textContent = msg;
   box.appendChild(el);
-  requestAnimationFrame(() => el.classList.add('show'));
-  setTimeout(() => el.classList.add('show'), 200); /* rAF 失效环境兜底 */
-  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, 3600);
+  /* 用 addEventListener 一次性启用过渡，避免重复触发；rAF 与定时器任一可用即可显示 */
+  let shown = false;
+  const show = () => { if (shown) return; shown = true; el.classList.add('show'); };
+  requestAnimationFrame(show);
+  setTimeout(show, 200);
+  setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), TOAST_FADE_MS); }, TOAST_SHOW_MS);
 }
 
 /* 合并并发榜单结果，避免多个 live region 同时播报整份榜单 */
 const loadAnnouncements = new Map();
 let loadAnnouncementTimer = 0;
+let lastAnnouncementText = '';
 function queueLoadAnnouncement(src, result){
   if (result?.superseded) return;
   const region = src.regions ? '（' + regionName(src) + '）' : '';
   loadAnnouncements.set(src.id, { name:src.name + region, result });
-  if (!loadAnnouncementTimer) loadAnnouncementTimer = setTimeout(flushLoadAnnouncements, 500);
+  if (!loadAnnouncementTimer) loadAnnouncementTimer = setTimeout(flushLoadAnnouncements, ANNOUNCE_BATCH_MS);
 }
 function flushLoadAnnouncements(){
   clearTimeout(loadAnnouncementTimer);
@@ -72,8 +78,10 @@ function flushLoadAnnouncements(){
   const text = completed.length === 1
     ? completed[0].name + (failed ? (completed[0].result?.shown ? '刷新失败，显示上次数据' : '加载失败') : '榜单已更新')
     : `已处理 ${completed.length} 个榜单，成功 ${completed.length - failed} 个${failed ? '，失败 ' + failed + ' 个' : ''}`;
-  status.textContent = '';
-  setTimeout(() => { status.textContent = text; }, 0);
+  /* 相同文案先清空再写入，让辅助技术重复播报；不同文案由 live region 自然播报 */
+  if (text === lastAnnouncementText) status.textContent = '';
+  status.textContent = text;
+  lastAnnouncementText = text;
 }
 
 /* ================= 时钟 ================= */
@@ -239,16 +247,20 @@ function trimList(src, el){
   const ft = el.querySelector('.card-ft');
   const more = el.querySelector('.more');
   if (ft && !el.classList.contains('has-region')) ft.hidden = false;
-  if (more){
-    more.textContent = `展开全部（共 ${src._count} 条）`;
-    more.setAttribute('aria-expanded', 'false');
-  }
+  if (more) updateMore(more, false, src._count);
 }
 function trimCollapsedLists(){
   cardMap.forEach(el => {
     const src = el._src;
     if (src?._hydrated && !src._expanded) trimList(src, el);
   });
+}
+/* 展开/收起按钮：统一更新文案与 aria-expanded，避免多处重复推导 */
+function updateMore(more, expanded, total, matchTotal){
+  if (!more) return;
+  if (expanded){ more.textContent = '收起榜单'; }
+  else { more.textContent = matchTotal == null ? `展开全部（共 ${total} 条）` : `展开全部（匹配 ${matchTotal} 条）`; }
+  more.setAttribute('aria-expanded', String(!!expanded));
 }
 function renderCardData(src, el, items, ts){
   src._top = { title: items[0].title, url: items[0].url, char: src.char, color: src.color };
@@ -259,10 +271,7 @@ function renderCardData(src, el, items, ts){
   const more = el.querySelector('.more');
   if (items.length > SHOW){
     ft.hidden = false;
-    if (more){
-      more.textContent = src._expanded ? '收起榜单' : `展开全部（共 ${items.length} 条）`;
-      more.setAttribute('aria-expanded', String(src._expanded));
-    }
+    updateMore(more, src._expanded, items.length);
   }else{
     ft.hidden = !src.regions;
   }
@@ -335,10 +344,9 @@ function buildCard(src){
     if (ol.classList.contains('collapsed')) ensureFullList(src, el);
     const collapsed = ol.classList.toggle('collapsed');
     src._expanded = !collapsed;
-    this.setAttribute('aria-expanded', String(!collapsed));
     if (qInput.value.trim()) scheduleSearch();
     else if (collapsed) trimList(src, el);
-    else this.textContent = '收起榜单';
+    else updateMore(this, true, src._count);
   });
   const regionSelect = el.querySelector('.region-select');
   if (regionSelect){
@@ -357,6 +365,8 @@ function buildCard(src){
         clearCardData(src, el);
       }
       src._refreshError = false;
+      /* 搜索中切换地区：新地区列表必须立即重新套用当前过滤条件 */
+      if (qInput.value.trim()) applySearch();
       /* 键盘方向键切换 select 会逐键触发 change：立即抢占旧地区请求，去抖后只刷新最终选择的地区 */
       enqueueLoad(src, el, { force:true, supersede:true, delay:REGION_DEBOUNCE_MS });
     });
@@ -397,8 +407,8 @@ function renderSlot(){
     if (!renderWatchdog){
       renderWatchdog = setInterval(() => {
         if (!renderQueue.length){ clearInterval(renderWatchdog); renderWatchdog = 0; return; }
-        if (performance.now() - lastFlushAt > 500) flushRenderQueue();
-      }, 300);
+        if (performance.now() - lastFlushAt > RENDER_STALL_MS) flushRenderQueue();
+      }, RENDER_WATCHDOG_MS);
     }
   });
 }
@@ -413,6 +423,7 @@ function clearCardData(src, el){
   el.querySelector('.ptime').textContent = '加载中…';
   src._items = null;
   src._hydrated = false;
+  src._expanded = false;
   src._count = 0;
   src._dataTs = 0;
   src._top = null;
@@ -501,10 +512,10 @@ let activeLoads = 0;
 function enqueueLoad(src, el, opts = {}){
   if (!src || !el) return Promise.resolve({ ok:false, reason:'missing-card' });
   const pending = src._state === 'queued' || src._state === 'loading';
-  /* force / reload 请求抢占在途任务，避免手动刷新被未带 force 的旧加载短路 */
-  const preempt = pending && (opts.supersede || opts.force || opts.reload);
+  /* force 请求抢占在途任务，避免手动刷新被未带 force 的旧加载短路 */
+  const preempt = pending && (opts.supersede || opts.force);
   if (pending && !preempt) return src._promise || Promise.resolve({ ok:false, superseded:true });
-  if (!pending && src._state === 'loaded' && !opts.force && !opts.reload && !opts.supersede) return Promise.resolve({ ok:true, skipped:true });
+  if (!pending && src._state === 'loaded' && !opts.force && !opts.supersede) return Promise.resolve({ ok:true, skipped:true });
   if (preempt){
     src._seq = (src._seq || 0) + 1;
     src._abort?.abort();
@@ -566,7 +577,9 @@ async function drainLoadQueue(){
   }
 }
 function loadGridCards(grid){
-  grid?.querySelectorAll('.card').forEach(el => enqueueLoad(el._src, el));
+  grid?.querySelectorAll('.card').forEach(el => {
+    if (el._src._state !== 'error') enqueueLoad(el._src, el);
+  });
 }
 function searchSources(){
   const cat = tabsBox.querySelector('.tab.on')?.dataset.cat || 'all';
@@ -580,21 +593,22 @@ function loadAllCards(){
     if (src._state !== 'error') enqueueLoad(src, cardMap.get(src.id));
   });
 }
-const sourceAlertDismissed = new Set();
+let sourceAlertMuted = false; /* 用户主动关闭过失败汇总后，在出现新的失败来源前不再自动弹出 */
+let sourceAlertMutedIds = new Set(); /* 关闭时已存在的失败来源集合 */
 /* 本次刷新失败的榜单：无数据可展示（error），或仍在展示刷新失败时留下的缓存 / 上次数据（含重试期间） */
 const isStale = src => src._state === 'error' || src._refreshError === true;
 function updateSourceAlert(){
   const alert = $('#src-alert');
   if (!alert) return;
-  const scope = alertSources();
-  const stale = scope.filter(isStale);
+  const stale = alertSources().filter(isStale);
   const staleIds = new Set(SOURCES.filter(isStale).map(src => src.id));
-  sourceAlertDismissed.forEach(id => {
-    if (!staleIds.has(id)) sourceAlertDismissed.delete(id);
-  });
-  const failed = stale.filter(src => !sourceAlertDismissed.has(src.id)).length;
+  if (sourceAlertMuted){
+    if (!staleIds.size) sourceAlertMuted = false;
+    else if ([...staleIds].some(id => !sourceAlertMutedIds.has(id))) sourceAlertMuted = false;
+  }
+  const failed = stale.length;
   const searching = !!qInput.value.trim();
-  const show = failed >= FAIL_ALERT_MIN || (searching && failed > 0);
+  const show = !sourceAlertMuted && (failed >= FAIL_ALERT_MIN || (searching && failed > 0));
   if (!show){
     alert.hidden = true;
     return;
@@ -606,27 +620,31 @@ function updateSourceAlert(){
     : `${failed} 个榜单数据源暂时不可用，部分卡片显示缓存或错误状态`;
 }
 $('#src-alert-close')?.addEventListener('click', () => {
-  alertSources().filter(isStale).forEach(src => sourceAlertDismissed.add(src.id));
+  sourceAlertMuted = true;
+  sourceAlertMutedIds = new Set(SOURCES.filter(isStale).map(src => src.id));
   const alert = $('#src-alert');
   if (alert) alert.hidden = true;
 });
 $('#src-retry')?.addEventListener('click', () => {
-  alertSources().filter(src => isStale(src) && !sourceAlertDismissed.has(src.id))
+  alertSources().filter(isStale)
     .forEach(src => enqueueLoad(src, cardMap.get(src.id), { force:true }));
 });
 
 /* 组装板块：分类标题 + 卡片 */
 const catGrids = [];
-let searchFoldedCats = null;
+let searchSnapshot = null; /* 搜索期间：{ tab: 清除后回到的分类, folded: 搜索前已折叠的分类 } */
 function setGridFolded(grid, folded){
   grid.classList.toggle('folded', folded);
   const label = grid.previousElementSibling;
   if (!label) return;
   label.classList.toggle('folded', folded);
   const btn = label.querySelector('.cat-toggle');
-  if (!btn) return;
-  btn.setAttribute('aria-expanded', String(!folded));
-  btn.title = `${folded ? '展开' : '收起'}${btn.querySelector('.cat-name')?.textContent || ''}`;
+  if (btn){
+    btn.setAttribute('aria-expanded', String(!folded));
+    btn.title = `${folded ? '展开' : '收起'}${btn.querySelector('.cat-name')?.textContent || ''}`;
+  }
+  if (!folded) revealInView();
+  floatCheck();
 }
 let idx = 0;
 CATS.forEach(cat => {
@@ -655,19 +673,34 @@ CATS.forEach(cat => {
     const folded = !grid.classList.contains('folded');
     setGridFolded(grid, folded);
     if (!folded) loadGridCards(grid);
-    if (qInput.value.trim() && searchFoldedCats){
-      if (folded) searchFoldedCats.add(grid);
-      else searchFoldedCats.delete(grid);
+    if (qInput.value.trim() && searchSnapshot){
+      if (folded) searchSnapshot.folded.add(grid);
+      else searchSnapshot.folded.delete(grid);
     }
     if (qInput.value.trim()) scheduleSearch();
   });
 });
 
 /* 滚动浮现与按需加载：旧环境使用 loadNearViewport 兜底 */
+function markRevealed(el){
+  if (el.classList.contains('in')) return;
+  el.classList.add('in');
+  if (el.style.transitionDelay) setTimeout(() => { el.style.transitionDelay = ''; }, REVEAL_CLEAR_MS);
+}
+/* IntersectionObserver 可能延迟或不再回调（遮挡/内嵌 WebView/失焦），按视口位置补齐显现 */
+function revealInView(){
+  const vh = window.innerHeight || 900;
+  document.querySelectorAll('.reveal').forEach(el => {
+    if (el.classList.contains('in')) return;
+    if (!el.getClientRects().length) return;
+    const r = el.getBoundingClientRect();
+    if (r.top < vh && r.bottom > 0) markRevealed(el);
+  });
+}
 if (typeof IntersectionObserver === 'function'){
   const io = new IntersectionObserver(entries => {
     entries.forEach(en => {
-      if (en.isIntersecting){ en.target.classList.add('in'); io.unobserve(en.target); }
+      if (en.isIntersecting){ markRevealed(en.target); io.unobserve(en.target); }
     });
   }, { threshold: .06 });
   document.querySelectorAll('.reveal').forEach(el => io.observe(el));
@@ -681,26 +714,27 @@ if (typeof IntersectionObserver === 'function'){
   }, { rootMargin: `${VIEWPORT_MARGIN}px 0px`, threshold: .01 });
   cardMap.forEach(el => cardLoader.observe(el));
 }else{
-  document.querySelectorAll('.reveal').forEach(el => el.classList.add('in'));
+  document.querySelectorAll('.reveal').forEach(el => markRevealed(el));
 }
 
 /* 后台标签页/旧浏览器下 IntersectionObserver 可能延迟回调，首屏兜底加载 */
 function loadNearViewport(){
+  revealInView();
   const margin = VIEWPORT_MARGIN;
   const vh = window.innerHeight || 900;
   cardMap.forEach(el => {
     if (!el.getClientRects().length) return;
     const r = el.getBoundingClientRect();
-    if (r.top < vh + margin && r.bottom > -margin) enqueueLoad(el._src, el);
+    if (r.top < vh + margin && r.bottom > -margin && el._src._state !== 'error') enqueueLoad(el._src, el);
   });
 }
 window.addEventListener('load', loadNearViewport, { once:true });
 let lazyScrollAt = 0;
 window.addEventListener('scroll', () => {
-  if (!SOURCES.some(src => src._state === 'idle')) return;
   const now = performance.now();
   if (now - lazyScrollAt < SCROLL_THROTTLE_MS) return;
   lazyScrollAt = now;
+  if (!SOURCES.some(src => src._state === 'idle')){ revealInView(); return; }
   loadNearViewport();
 }, { passive:true });
 
@@ -720,11 +754,13 @@ function setActiveTab(cat, load, restoreFoldedState = false){
     if (grid){
       if (!restoreFoldedState){
         setGridFolded(grid, false);
-        searchFoldedCats?.delete(grid);
+        searchSnapshot?.folded.delete(grid);
       }
       if (load) loadGridCards(grid);
     }
   }
+  /* 切换分类/恢复搜索范围会改变可见卡片，补齐视口内的显现状态 */
+  revealInView();
 }
 function buildTabs(){
   const all = [{ id:'all', name:'全部', n: SOURCES.length }, ...CATS.map(c => ({ id:c.id, name:c.name, n: SOURCES.filter(s => s.cat === c.id).length }))];
@@ -732,9 +768,13 @@ function buildTabs(){
     `<button class="tab${i===0?' on':''}" aria-pressed="${i===0}" data-cat="${esc(t.id)}">${esc(t.name)}<b>${t.n}</b></button>`).join('');
   tabsBox.querySelectorAll('.tab').forEach(btn => btn.addEventListener('click', () => {
     const searching = !!qInput.value.trim();
-    if (searching) searchTabBefore = btn.dataset.cat;
+    if (searching && searchSnapshot) searchSnapshot.tab = btn.dataset.cat;
     setActiveTab(btn.dataset.cat, !searching);
-    if (searching) scheduleSearch();
+    if (searching){
+      const scopeName = btn.dataset.cat === 'all' ? '全部榜单' : (CATS.find(c => c.id === btn.dataset.cat)?.name || btn.dataset.cat);
+      toast(`搜索范围为「${scopeName}」`);
+      scheduleSearch();
+    }
   }));
 }
 buildTabs();
@@ -742,37 +782,32 @@ buildTabs();
 /* ================= 搜索过滤 ================= */
 const qInput = $('#q'), sstat = $('#sstat'), searchEmpty = $('#search-empty');
 let searchFrame = 0;
-let searchTabBefore = null;
 function scheduleSearch(){
   if (searchFrame) return;
   const run = () => { searchFrame = 0; applySearch(); };
   searchFrame = requestAnimationFrame(run);
   /* rAF 不触发的环境下由定时器兜底执行，避免搜索过滤永久挂起 */
-  setTimeout(() => { if (searchFrame){ cancelAnimationFrame(searchFrame); searchFrame = 0; run(); } }, 200);
+  setTimeout(() => { if (searchFrame){ cancelAnimationFrame(searchFrame); searchFrame = 0; run(); } }, SEARCH_FALLBACK_MS);
 }
 function applySearch(){
   const q = qInput.value.trim().toLowerCase();
   const searching = !!q;
   if (searching){
-    if (searchTabBefore === null){
-      searchTabBefore = tabsBox.querySelector('.tab.on')?.dataset.cat || 'all';
-      if (searchTabBefore !== 'all'){
+    if (searchSnapshot === null){
+      searchSnapshot = { tab: tabsBox.querySelector('.tab.on')?.dataset.cat || 'all', folded: new Set(catGrids.filter(g => g.classList.contains('folded'))) };
+      if (searchSnapshot.tab !== 'all'){
         setActiveTab('all', false);
         toast('搜索范围已切换到全部榜单');
       }
+      /* 搜索期间临时展开已折叠分类；用户在此期间的折叠操作记入快照，不会被重复展开 */
+      searchSnapshot.folded.forEach(g => setGridFolded(g, false));
     }
     loadAllCards();
-  }else if (searchTabBefore !== null){
-    const restore = searchTabBefore;
-    searchTabBefore = null;
-    setActiveTab(restore, false, true);
-  }
-  if (searching && !searchFoldedCats){
-    searchFoldedCats = new Set(catGrids.filter(g => g.classList.contains('folded')));
-    searchFoldedCats.forEach(g => setGridFolded(g, false));
-  }else if (!searching && searchFoldedCats){
-    searchFoldedCats.forEach(g => setGridFolded(g, true));
-    searchFoldedCats = null;
+  }else if (searchSnapshot !== null){
+    const snapshot = searchSnapshot;
+    searchSnapshot = null;
+    setActiveTab(snapshot.tab, false, true);
+    snapshot.folded.forEach(g => setGridFolded(g, true));
   }
   if (!searching) trimCollapsedLists();
   document.body.classList.toggle('searching', searching);
@@ -783,20 +818,17 @@ function applySearch(){
     const inScope = !el.classList.contains('off');
     if (searching && inScope) ensureFullList(src, el);
     const ol = el.querySelector('.ranklist');
-    if (!ol){ el.classList.remove('dim'); el.classList.toggle('search-hide', searching); return; }
+    if (!ol){ el.classList.toggle('search-hide', searching); return; }
     const lis = [...ol.querySelectorAll('.rk')];
     const ft = el.querySelector('.card-ft'), more = el.querySelector('.more');
     const hasRegion = el.classList.contains('has-region');
     const collapsed = ol.classList.contains('collapsed');
     const count = src?._count ?? lis.length;
     if (!searching || !inScope){
-      el.classList.remove('dim', 'search-hide');
+      el.classList.remove('search-hide');
       lis.forEach(li => li.classList.remove('hide', 'over'));
       if (ft && !hasRegion) ft.hidden = count <= SHOW;
-      if (more){
-        more.textContent = collapsed ? `展开全部（共 ${count} 条）` : '收起榜单';
-        more.setAttribute('aria-expanded', String(!collapsed));
-      }
+      updateMore(more, !collapsed, count);
       return;
     }
     let hits = 0;
@@ -809,10 +841,7 @@ function applySearch(){
     total += hits;
     el.classList.toggle('search-hide', hits === 0);
     if (ft && !hasRegion) ft.hidden = !(hits > SHOW || (!collapsed && count > SHOW));
-    if (more){
-      more.textContent = collapsed ? `展开全部（匹配 ${hits} 条）` : '收起榜单';
-      more.setAttribute('aria-expanded', String(!collapsed));
-    }
+    updateMore(more, !collapsed, count, hits);
   });
   catGrids.forEach(grid => {
     const label = grid.previousElementSibling;
@@ -833,17 +862,31 @@ function applySearch(){
   }
   searchEmpty.hidden = !(searching && total === 0);
   if (searching && total === 0){
-    searchEmpty.textContent = pending
+    const emptyText = pending
       ? (scope.length === SOURCES.length ? '正在搜索全部榜单…' : '正在搜索当前分类…')
       : failures
         ? `有 ${failures} 个榜单数据源暂时不可用，暂时无法确认是否匹配，可稍后重试。`
         : '没有找到匹配的内容，试试更短的关键词。';
+    /* 先写入文本再显示，保证 live region 读到最新内容 */
+    if (searchEmpty.textContent !== emptyText) searchEmpty.textContent = emptyText;
+    searchEmpty.hidden = false;
   }
   updateSourceAlert();
   if (!searching) flushOnlineRefresh();
+  revealInView();
+  floatCheck();
 }
 let searchTimer = null;
-qInput.addEventListener('input', () => {
+let composing = false;
+qInput.addEventListener('compositionstart', () => { composing = true; });
+qInput.addEventListener('compositionend', () => {
+  composing = false;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(scheduleSearch, SEARCH_DEBOUNCE_MS);
+});
+qInput.addEventListener('input', e => {
+  /* 输入法组词期间不触发过滤，避免拼音中间态抖动或误清空 */
+  if (composing || e.isComposing) return;
   clearTimeout(searchTimer);
   searchTimer = setTimeout(scheduleSearch, SEARCH_DEBOUNCE_MS);
 });
@@ -881,7 +924,7 @@ function scheduleTicker(){
     }else{
       buildTicker();
     }
-  }, 300);
+  }, TICKER_DELAY_MS);
 }
 function buildTicker(){
   const tops = SOURCES.filter(s => s._top);
@@ -933,7 +976,7 @@ if (tkView){
     tkResume = setTimeout(() => {
       const track = $('#tk-track');
       if (track) track.style.animationPlayState = '';
-    }, 2500);
+    }, TICKER_RESUME_MS);
   };
   tkView.addEventListener('touchstart', pauseTicker, { passive:true });
   tkView.addEventListener('touchend', resumeTicker, { passive:true });
@@ -1034,25 +1077,29 @@ function floatCheck(){
   if (fTick) return;
   fTick = true;
   const run = () => {
+    fTick = false;
     const y = window.scrollY || document.documentElement.scrollTop;
     const max = document.documentElement.scrollHeight - window.innerHeight;
-    const showTop = y > 420 || document.activeElement === fTop;
-    const showBot = (max > 600 && y < max - 420) || document.activeElement === fBot;
+    const showTop = y > FLOAT_TOP_MIN || document.activeElement === fTop;
+    const showBot = (max > FLOAT_BOTTOM_SPAN && y < max - FLOAT_TOP_MIN) || document.activeElement === fBot;
     fTop.classList.toggle('show', showTop);
     fBot.classList.toggle('show', showBot);
     /* 隐藏时移出 Tab 顺序，避免键盘焦点停在不可见的按钮上 */
     fTop.tabIndex = showTop ? 0 : -1;
     fBot.tabIndex = showBot ? 0 : -1;
-    fTick = false;
   };
   requestAnimationFrame(run);
-  /* rAF 失效环境下由定时器释放节流标记 */
-  setTimeout(() => { if (fTick){ fTick = false; run(); } }, 200);
+  /* rAF 失效环境下由定时器接管，避免浮钮状态停留在旧布局 */
+  setTimeout(() => { if (fTick) run(); }, FLOAT_FALLBACK_MS);
 }
 window.addEventListener('scroll', floatCheck, { passive:true });
 window.addEventListener('resize', floatCheck);
 fTop.addEventListener('focusout', floatCheck);
 fBot.addEventListener('focusout', floatCheck);
+/* 折叠/搜索/卡片渲染会改变页面高度：监听 #board 尺寸变化并在布局操作后重算 */
+if (typeof ResizeObserver === 'function'){
+  new ResizeObserver(() => floatCheck()).observe(board);
+}
 floatCheck();
 const scrollBehavior = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 fTop.addEventListener('click', () => window.scrollTo({ top:0, behavior:scrollBehavior() }));

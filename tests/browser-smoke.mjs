@@ -404,7 +404,14 @@ test('without IntersectionObserver cards still reveal and load in viewport', { t
 
 test('switching and unfolding categories reveals newly visible cards', { timeout: 30000 }, async () => {
   const { context, page, pageErrors } = await openApp({
-    initScript: () => { delete window.IntersectionObserver; },
+    /* IntersectionObserver 存在但不回调，验证 revealInView 兜底 */
+    initScript: () => {
+      window.IntersectionObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+    },
   });
   try {
     await page.locator('#tabs [data-cat="tech"]').click();
@@ -412,10 +419,13 @@ test('switching and unfolding categories reveals newly visible cards', { timeout
       const cards = [...document.querySelectorAll('#grid-tech .card')].filter(card => card.getBoundingClientRect().top < innerHeight);
       return cards.length > 0 && cards.every(card => card.classList.contains('in'));
     }, null, { timeout: 10000 });
-    await page.locator('.cat-label[data-cat="hot"] .cat-toggle').click();
-    await page.locator('.cat-label[data-cat="hot"] .cat-toggle').click();
+    const techToggle = page.locator('.cat-label[data-cat="tech"] .cat-toggle');
+    await techToggle.click();
+    await page.waitForFunction(() => document.querySelector('#grid-tech').classList.contains('folded'));
+    await page.evaluate(() => document.querySelectorAll('#grid-tech .card').forEach(card => card.classList.remove('in')));
+    await techToggle.click();
     await page.waitForFunction(() => {
-      const cards = [...document.querySelectorAll('#grid-hot .card')].filter(card => card.getBoundingClientRect().top < innerHeight);
+      const cards = [...document.querySelectorAll('#grid-tech .card')].filter(card => card.getBoundingClientRect().top < innerHeight);
       return cards.length > 0 && cards.every(card => card.classList.contains('in'));
     }, null, { timeout: 10000 });
     assert.deepEqual(pageErrors, []);
